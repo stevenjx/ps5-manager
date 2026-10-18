@@ -320,12 +320,12 @@ h1, h2, h3, h4, p { margin: 0; }
 .game-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 28px;
+  gap: 24px;
 }
-@media (min-width: 640px)  { .game-grid { grid-template-columns: repeat(3, 1fr); gap: 28px; } }
-@media (min-width: 900px)  { .game-grid { grid-template-columns: repeat(4, 1fr); gap: 28px; } }
-@media (min-width: 1280px) { .game-grid { grid-template-columns: repeat(5, 1fr); gap: 28px; } }
-@media (min-width: 1600px) { .game-grid { grid-template-columns: repeat(6, 1fr); gap: 28px; } }
+/* 封面模式：1280px 起固定 6 列，避免卡片过大（此前 1280–1600 只有 5 列） */
+@media (min-width: 640px)  { .game-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 900px)  { .game-grid { grid-template-columns: repeat(4, 1fr); } }
+@media (min-width: 1280px) { .game-grid { grid-template-columns: repeat(6, 1fr); } }
 
 /* ============== 图标显示模式（方形 1:1） ============== */
 /* 图标模式下列数更密，卡片更方正 */

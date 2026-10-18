@@ -1095,15 +1095,20 @@ const hub = new InputHub(async (evt) => {
   }
 });
 
-/* 鼠标/触摸：点击卡片等价于 ✕ */
-el.view.addEventListener("click", (e) => {
-  const node = e.target.closest("[data-action]");
-  if (node) handleAction(node, node.dataset.action);
-});
-
-el.tabs.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-nav]");
-  if (t) go(t.dataset.nav);
+/* 全局点击分派：顶栏、内容区、抽屉共用一套动作处理。
+ *
+ * 之前只把 click 绑在 #view 上，导致顶栏（搜索 / 收藏 / 设置 / 高分推荐 …）
+ * 和抽屉里的筛选芯片点了完全没反应——它们都在 #view 之外。 */
+document.addEventListener("click", (e) => {
+  const actionNode = e.target.closest("[data-action]");
+  if (actionNode) {
+    // <a data-action> 由 handleAction 接管，避免默认跳转与路由重复触发
+    if (actionNode.tagName === "A") e.preventDefault();
+    handleAction(actionNode, actionNode.dataset.action);
+    return;
+  }
+  const navNode = e.target.closest("[data-nav]");
+  if (navNode) go(navNode.dataset.nav);
 });
 
 /* --------------------------------------------------------------- 启动 ---- */
