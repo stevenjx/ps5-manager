@@ -1034,7 +1034,12 @@ h1, h2, h3, h4, p { margin: 0; }
 }
 
 /* ---------- 详情模态框 ---------- */
-.detail-modal { padding: 0; overflow: hidden; max-width: 860px; width: min(860px, 94vw); }
+.detail-modal {
+  padding: 0; overflow: hidden;
+  max-width: 860px; width: min(860px, 94vw);
+  /* 继承自 .modal-lg 的固定 540px 会把画廊压扁，这里改为按内容自适应 */
+  height: auto; max-height: 88vh;
+}
 
 .detail-hero {
   position: relative;
@@ -1081,7 +1086,7 @@ h1, h2, h3, h4, p { margin: 0; }
 
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 
-.detail-body { padding: 18px 22px 24px; max-height: 46vh; overflow-y: auto; }
+.detail-body { padding: 18px 22px 24px; max-height: 54vh; overflow-y: auto; }
 
 .detail-section-title {
   margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em;
@@ -1093,14 +1098,86 @@ h1, h2, h3, h4, p { margin: 0; }
 }
 .detail-summary.is-empty { color: var(--text-faint); font-style: italic; }
 
-.detail-shots {
-  display: flex; gap: 10px; overflow-x: auto; padding-bottom: 8px;
-  scrollbar-width: thin;
+.dg-wrap { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
+
+/* 主图：16:9，高度受弹窗限制，点击进全屏看完整画面 */
+.dg-stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  max-height: 38vh;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: #0b0e14;
+  border: 1px solid var(--border-soft);
+  cursor: zoom-in;
 }
-.detail-shot {
-  height: 118px; border-radius: var(--r-sm); border: 1px solid var(--border-soft);
-  flex-shrink: 0; object-fit: cover; background: var(--bg-input);
+.dg-main { width: 100%; height: 100%; object-fit: contain; display: block; }
+.dg-main.is-video { object-fit: contain; background: #000; }
+
+.dg-nav {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 36px; height: 36px; display: grid; place-items: center;
+  border-radius: 999px; border: 0; cursor: pointer;
+  background: rgba(0, 0, 0, 0.58); color: #fff;
+  font-size: 22px; line-height: 1;
+  opacity: 0; transition: opacity 0.18s, background 0.18s;
 }
+.dg-stage:hover .dg-nav { opacity: 0.95; }
+.dg-nav:hover { background: rgba(0, 0, 0, 0.82); }
+.dg-nav.is-prev { left: 10px; }
+.dg-nav.is-next { right: 10px; }
+
+.dg-count, .dg-badge {
+  position: absolute; bottom: 10px;
+  padding: 2px 9px; border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6); color: #fff;
+  font-size: 12px; font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.dg-count { right: 10px; }
+.dg-badge { left: 10px; }
+
+.dg-dots { display: flex; align-items: center; gap: 6px; }
+.dg-dot {
+  width: 6px; height: 6px; padding: 0; border: 0; border-radius: 999px;
+  background: var(--border-strong, #3a3a42);
+  cursor: pointer; transition: width 0.24s ease, background 0.2s;
+}
+.dg-dot.is-active { width: 20px; background: var(--accent, #2f7cf6); }
+.dg-dot.is-video { border-radius: 2px; }
+
+/* 全屏灯箱 */
+.dg-lightbox {
+  position: fixed; inset: 0; z-index: 4000;
+  display: none; align-items: center; justify-content: center; gap: 16px;
+  padding: 40px;
+  background: rgba(0, 0, 0, 0.94);
+}
+.dg-lightbox.is-open { display: flex; }
+.dg-lb-figure { margin: 0; max-width: min(94vw, 1600px); text-align: center; }
+.dg-lb-img {
+  max-width: 100%; max-height: 80vh;
+  object-fit: contain; border-radius: 6px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+  background: #000;
+}
+.dg-lb-cap { margin-top: 12px; font-size: 13px; color: #9a9aa4; font-variant-numeric: tabular-nums; }
+.dg-lb-nav {
+  flex: 0 0 auto; width: 46px; height: 46px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.12); color: #fff;
+  font-size: 26px; line-height: 1;
+  transition: background 0.18s, transform 0.18s;
+}
+.dg-lb-nav:hover { background: rgba(255, 255, 255, 0.24); transform: scale(1.06); }
+.dg-lb-close {
+  position: absolute; top: 18px; right: 18px;
+  width: 38px; height: 38px; border: 0; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12); color: #fff;
+  font-size: 16px; cursor: pointer; transition: background 0.18s;
+}
+.dg-lb-close:hover { background: rgba(255, 255, 255, 0.26); }
 
 /* ---------- 刮削设置 / 进度 ---------- */
 .meta-status {

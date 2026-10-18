@@ -603,6 +603,144 @@ async function openDetail(id) {
   }
 }
 
+/* ---------- 媒体画廊（对齐 PlayStation 官网详情页） ---------- */
+
+let galleryIndex = 0;
+
+function galleryItems() {
+  return (state.detail && state.detail.media) || [];
+}
+
+// 主图 + 左右箭头 + 底部缩略图条；只有一张时不显示箭头与缩略图
+function mediaHTML(p) {
+  const items = (p && p.media) || [];
+  if (!items.length) return "";
+  galleryIndex = 0;
+  const many = items.length > 1;
+  return `
+      <section class="gallery" data-scope="gallery">
+        <div class="gallery-stage" data-focus="gal-main" data-scope="gallery" data-action="galOpen" data-index="0">
+          <img class="gallery-main" id="galMain" src="${esc(items[0].url)}" alt="">
+          <span class="gallery-badge" id="galBadge"${items[0].kind === "video" ? "" : " hidden"}>▶ 视频</span>
+          <span class="gallery-count" id="galCount">1 / ${items.length}</span>
+          ${
+            many
+              ? `<button class="gallery-nav is-prev" data-focus="gal-prev" data-scope="gallery" data-action="galStep" data-dir="-1" aria-label="上一张">‹</button>
+                 <button class="gallery-nav is-next" data-focus="gal-next" data-scope="gallery" data-action="galStep" data-dir="1" aria-label="下一张">›</button>`
+              : ""
+          }
+        </div>
+        ${
+          many
+            ? `<div class="gallery-dots" data-scope="galDots">
+          ${items
+            .map(
+              (it, i) => `
+            <button class="gallery-dot${i === 0 ? " is-active" : ""}${it.kind === "video" ? " is-video" : ""}"
+                    data-focus="gal-dot-${i}" data-scope="galDots"
+                    data-action="galSelect" data-index="${i}" aria-label="第 ${i + 1} 张"></button>`
+            )
+            .join("")}
+        </div>`
+            : ""
+        }
+      </section>`;
+}
+
+// 切换到第 i 张（循环），并同步计数与缩略图高亮
+function showGallery(i) {
+  const items = galleryItems();
+  if (!items.length) return;
+  galleryIndex = ((i % items.length) + items.length) % items.length;
+  const it = items[galleryIndex];
+
+  const img = document.getElementById("galMain");
+  if (img) {
+    img.classList.add("is-fading");
+    setTimeout(() => {
+      img.src = it.kind === "video" ? it.thumb : it.url;
+      img.classList.toggle("is-video", it.kind === "video");
+      img.classList.remove("is-fading");
+    }, 120);
+  }
+
+  const badge = document.getElementById("galBadge");
+  if (badge) badge.hidden = it.kind !== "video";
+  const count = document.getElementById("galCount");
+  if (count) count.textContent = `${galleryIndex + 1} / ${items.length}`;
+
+  document.querySelectorAll(".gallery-dot").forEach((d) => {
+    d.classList.toggle("is-active", Number(d.dataset.index) === galleryIndex);
+  });
+}
+
+// 全屏灯箱：大图 + 左右切换，○ / Esc / 点背景关闭
+function openLightbox(start) {
+  const items = galleryItems();
+  if (!items.length) return;
+  closeLightbox();
+
+  let idx = Math.max(0, Math.min(start | 0, items.length - 1));
+  const layer = document.createElement("div");
+  layer.className = "lightbox";
+  layer.id = "lightbox";
+  layer.innerHTML = `
+    <button class="lb-close" data-lb="close" aria-label="关闭">✕</button>
+    <button class="lb-nav is-prev" data-lb="-1" aria-label="上一张">‹</button>
+    <figure class="lb-figure">
+      <img class="lb-img" id="lbImg" src="" alt="">
+      <figcaption class="lb-cap" id="lbCap"></figcaption>
+    </figure>
+    <button class="lb-nav is-next" data-lb="1" aria-label="下一张">›</button>`;
+  document.body.appendChild(layer);
+
+  const img = layer.querySelector("#lbImg");
+  const cap = layer.querySelector("#lbCap");
+
+  const paint = () => {
+    const it = items[idx];
+    img.src = it.kind === "video" ? it.thumb : it.url;
+    img.classList.toggle("is-video", it.kind === "video");
+    cap.textContent = it.kind === "video" ? "宣传视频" : `${idx + 1} / ${items.length}`;
+    layer.querySelector(".lb-nav.is-prev").hidden = items.length < 2;
+    layer.querySelector(".lb-nav.is-next").hidden = items.length < 2;
+  };
+  paint();
+
+  layer.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-lb]");
+    if (!btn) {
+      if (e.target === layer || e.target.classList.contains("lb-figure")) closeLightbox();
+      return;
+    }
+    const act = btn.dataset.lb;
+    if (act === "close") {
+      closeLightbox();
+      return;
+    }
+    idx = (idx + Number(act) + items.length) % items.length;
+    paint();
+  });
+  layer.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeLightbox();
+    else if (e.key === "ArrowLeft") {
+      idx = (idx - 1 + items.length) % items.length;
+      paint();
+    } else if (e.key === "ArrowRight") {
+      idx = (idx + 1) % items.length;
+      paint();
+    }
+  });
+  layer.tabIndex = -1;
+  layer.focus();
+  playSound("confirm");
+}
+
+function closeLightbox() {
+  const layer = document.getElementById("lightbox");
+  if (layer) layer.remove();
+}
+
 function renderDetail() {
   const p = state.detail;
   if (!p) return;
@@ -618,6 +756,8 @@ function renderDetail() {
 
   el.view.innerHTML = `
     <div class="detail">
+      ${mediaHTML(p)}
+
       <div class="detail-head">
         <img class="detail-cover" src="${esc(g.cover_url)}" alt="">
         <div class="detail-info">
@@ -633,23 +773,6 @@ function renderDetail() {
           </div>
         </div>
       </div>
-
-      ${
-        p.screenshots && p.screenshots.length
-          ? `<section>
-        <h3 class="section-label">官方截图</h3>
-        <div class="shots">
-          ${p.screenshots
-            .slice(0, 10)
-            .map(
-              (_, i) =>
-                `<img class="shot" src="/api/v1/games/${p.game_id}/art?kind=screenshot&i=${i}" alt="" loading="lazy">`
-            )
-            .join("")}
-        </div>
-      </section>`
-          : ""
-      }
 
       <section>
         <h3 class="section-label">游戏简介</h3>
@@ -677,7 +800,12 @@ function renderDetail() {
   bindImages();
   updateTabs();
   renderHints();
-  fc.reset('[data-focus="act-install-all"]');
+  // 画廊在首屏顶部，默认焦点落在主图上（没有媒体时回退到安装按钮）
+  fc.reset(
+    document.querySelector('[data-focus="gal-main"]')
+      ? '[data-focus="gal-main"]'
+      : '[data-focus="act-install-all"]'
+  );
 }
 
 /* --------------------------------------------------------------- 交互 ---- */
@@ -779,6 +907,25 @@ async function handleAction(node, action) {
       playSound("confirm");
       install(id, node.dataset.pkgtype || "all");
       return true;
+    case "galStep":
+      playSound("focus");
+      showGallery(galleryIndex + Number(node.dataset.dir || 1));
+      return true;
+    case "galSelect":
+      playSound("focus");
+      showGallery(Number(node.dataset.index || 0));
+      return true;
+    case "galOpen": {
+      const items = galleryItems();
+      const cur = items[galleryIndex];
+      // 视频直接交给浏览器（不在 TV 端内嵌播放器）
+      if (cur && cur.kind === "video") {
+        window.open(cur.url, "_blank", "noopener");
+        return true;
+      }
+      openLightbox(galleryIndex);
+      return true;
+    }
     case "fav": {
       playSound("confirm");
       toggleFavorite(id);

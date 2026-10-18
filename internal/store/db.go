@@ -165,6 +165,7 @@ var metaColumns = []struct{ name, ddl string }{
 	{"art_logo", "TEXT DEFAULT ''"},
 	{"art_banner", "TEXT DEFAULT ''"},
 	{"art_screenshots", "TEXT DEFAULT ''"},
+	{"art_videos", "TEXT DEFAULT ''"},
 	{"meta_updated_at", "DATETIME"},
 }
 

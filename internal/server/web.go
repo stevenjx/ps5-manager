@@ -23,7 +23,7 @@ const indexHTML = `<!DOCTYPE html>
   <meta name="theme-color" content="#07090e">
   <title>Games Manager</title>
   <!-- 自托管样式，完全摆脱 cdn.tailwindcss.com -->
-  <link rel="stylesheet" href="/static/style.css?v=14">
+  <link rel="stylesheet" href="/static/style.css?v=18">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230070d1'/%3E%3Ctext x='50' y='66' text-anchor='middle' font-size='52' font-weight='900' fill='white' font-family='sans-serif'%3EP%3C/text%3E%3C/svg%3E">
 </head>
 <body onclick="closeContextMenu()">
@@ -109,12 +109,20 @@ const indexHTML = `<!DOCTYPE html>
         </div>
       </div>
       <div class="detail-body">
+        <!-- 画廊：大图轮播 + 圆点，点击进入全屏（对齐 PlayStation 官网） -->
+        <div id="detailMediaWrap" class="dg-wrap" style="display:none">
+          <div class="dg-stage" id="dgStage" onclick="dgOpen()">
+            <img id="dgMain" class="dg-main" alt="">
+            <button class="dg-nav is-prev" onclick="event.stopPropagation();dgStep(-1)" aria-label="上一张">‹</button>
+            <button class="dg-nav is-next" onclick="event.stopPropagation();dgStep(1)" aria-label="下一张">›</button>
+            <span class="dg-badge" id="dgBadge" hidden>▶ 视频</span>
+            <span class="dg-count" id="dgCount"></span>
+          </div>
+          <div class="dg-dots" id="dgDots"></div>
+        </div>
+
         <h4 class="detail-section-title">游戏简介</h4>
         <div id="detailSummary" class="detail-summary"></div>
-        <div id="detailShotsWrap">
-          <h4 class="detail-section-title">官方截图</h4>
-          <div id="detailShots" class="detail-shots"></div>
-        </div>
       </div>
     </div>
   </div>
@@ -1141,17 +1149,8 @@ const indexHTML = `<!DOCTYPE html>
         sumEl.classList.add('is-empty');
       }
 
-      // 截图
-      const shotsWrap = document.getElementById('detailShotsWrap');
-      const shotsEl = document.getElementById('detailShots');
-      if (m.art_screenshots && m.art_screenshots.length) {
-        shotsEl.innerHTML = m.art_screenshots.map((_, i) =>
-          '<img class="detail-shot" loading="lazy" src="/api/v1/games/' + gameId + '/art?kind=screenshot&i=' + i + '" alt="截图">'
-        ).join('');
-        shotsWrap.style.display = '';
-      } else {
-        shotsWrap.style.display = 'none';
-      }
+      // 画廊（官方截图 + 宣传视频）
+      renderDetailGallery(gameId, m);
 
       modal.classList.remove('hidden');
       if (forceReload) {
@@ -1163,6 +1162,124 @@ const indexHTML = `<!DOCTYPE html>
         } catch (e) {}
       }
     }
+
+    /* ============== 详情页画廊 ============== */
+    let dgItems = [];
+    let dgIndex = 0;
+
+    function renderDetailGallery(gameId, m) {
+      const wrap = document.getElementById('detailMediaWrap');
+      if (!wrap) return;
+      const items = [];
+      (m && m.art_screenshots ? m.art_screenshots : []).forEach(function (_, i) {
+        items.push({ kind: 'image', url: '/api/v1/games/' + gameId + '/art?kind=screenshot&i=' + i });
+      });
+      (m && m.art_videos ? m.art_videos : []).forEach(function (id) {
+        if (typeof id !== 'string' || id.length !== 11) return;
+        items.push({
+          kind: 'video',
+          url: 'https://www.youtube.com/watch?v=' + id,
+          thumb: 'https://img.youtube.com/vi/' + id + '/hqdefault.jpg'
+        });
+      });
+      if (!items.length) {
+        wrap.style.display = 'none';
+        dgItems = [];
+        return;
+      }
+      wrap.style.display = '';
+      dgItems = items;
+      dgIndex = 0;
+      document.getElementById('dgDots').innerHTML = items.map(function (it, i) {
+        return '<button class="dg-dot' + (i === 0 ? ' is-active' : '') + (it.kind === 'video' ? ' is-video' : '') +
+          '" onclick="dgSelect(' + i + ')" aria-label="第 ' + (i + 1) + ' 张"></button>';
+      }).join('');
+      dgPaint();
+    }
+
+    function dgPaint() {
+      const it = dgItems[dgIndex];
+      if (!it) return;
+      const main = document.getElementById('dgMain');
+      if (main) {
+        main.src = it.kind === 'video' ? it.thumb : it.url;
+        main.classList.toggle('is-video', it.kind === 'video');
+      }
+      const badge = document.getElementById('dgBadge');
+      if (badge) badge.hidden = it.kind !== 'video';
+      const count = document.getElementById('dgCount');
+      if (count) count.textContent = (dgIndex + 1) + ' / ' + dgItems.length;
+      const dots = document.getElementById('dgDots');
+      if (dots) {
+        Array.prototype.forEach.call(dots.children, function (d, i) {
+          d.classList.toggle('is-active', i === dgIndex);
+        });
+      }
+      // 同步全屏灯箱
+      const lb = document.getElementById('dgLightbox');
+      if (lb) {
+        const img = lb.querySelector('.dg-lb-img');
+        if (img) {
+          img.src = it.kind === 'video' ? it.thumb : it.url;
+          img.classList.toggle('is-video', it.kind === 'video');
+        }
+        const cap = lb.querySelector('.dg-lb-cap');
+        if (cap) cap.textContent = it.kind === 'video' ? '宣传视频' : (dgIndex + 1) + ' / ' + dgItems.length;
+      }
+    }
+
+    function dgStep(dir) {
+      if (dgItems.length < 2) return;
+      dgIndex = (dgIndex + dir + dgItems.length) % dgItems.length;
+      dgPaint();
+    }
+
+    function dgSelect(i) {
+      dgIndex = i;
+      dgPaint();
+    }
+
+    function dgOpen() {
+      const it = dgItems[dgIndex];
+      if (!it) return;
+      // 视频直接交给浏览器，不在弹窗里内嵌播放器
+      if (it.kind === 'video') {
+        window.open(it.url, '_blank', 'noopener');
+        return;
+      }
+      let layer = document.getElementById('dgLightbox');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.id = 'dgLightbox';
+        layer.className = 'dg-lightbox';
+        layer.innerHTML =
+          '<button class="dg-lb-close" aria-label="关闭">✕</button>' +
+          '<button class="dg-lb-nav dg-lb-prev" aria-label="上一张">‹</button>' +
+          '<figure class="dg-lb-figure"><img class="dg-lb-img" alt=""><figcaption class="dg-lb-cap"></figcaption></figure>' +
+          '<button class="dg-lb-nav dg-lb-next" aria-label="下一张">›</button>';
+        document.body.appendChild(layer);
+        layer.addEventListener('click', function (e) {
+          if (e.target === layer || e.target.classList.contains('dg-lb-close')) closeDgLightbox();
+          else if (e.target.classList.contains('dg-lb-prev')) dgStep(-1);
+          else if (e.target.classList.contains('dg-lb-next')) dgStep(1);
+        });
+      }
+      layer.classList.add('is-open');
+      dgPaint();
+    }
+
+    function closeDgLightbox() {
+      const layer = document.getElementById('dgLightbox');
+      if (layer) layer.classList.remove('is-open');
+    }
+
+    document.addEventListener('keydown', function (e) {
+      const lb = document.getElementById('dgLightbox');
+      if (!lb || !lb.classList.contains('is-open')) return;
+      if (e.key === 'Escape') closeDgLightbox();
+      else if (e.key === 'ArrowLeft') dgStep(-1);
+      else if (e.key === 'ArrowRight') dgStep(1);
+    });
 
     function closeGameModal() {
       document.getElementById('gameModal').classList.add('hidden');
@@ -1387,6 +1504,9 @@ const indexHTML = `<!DOCTYPE html>
     setViewMode(viewMode);
     loadGames();
     scanDevices();
+    // 深链：?game=<id> 直接打开该游戏的详情弹窗（便于分享与截图）
+    const urlGame = parseInt(qs.get('game') || '', 10);
+    if (urlGame > 0) setTimeout(() => openGameDetail(urlGame), 400);
     setInterval(updateProgress, 1000);
     setInterval(() => {
       const searchVal = document.getElementById('searchInput').value;

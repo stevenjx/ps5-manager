@@ -25,6 +25,7 @@ type Meta struct {
 	Logo        string            `json:"art_logo"`
 	Banner      string            `json:"art_banner"`
 	Screenshots []string          `json:"art_screenshots"`
+	Videos      []string          `json:"art_videos"`
 	UpdatedAt   time.Time         `json:"updated_at"`
 }
 
@@ -84,19 +85,20 @@ func (s *Store) UpdateMetadata(id int64, m *Meta) error {
 	genres, _ := json.Marshal(m.Genres)
 	sources, _ := json.Marshal(m.Sources)
 	shots, _ := json.Marshal(m.Screenshots)
+	videos, _ := json.Marshal(m.Videos)
 
 	_, err := s.db.Exec(`
 		UPDATE packages SET
 			igdb_id = ?, name_cn = ?, summary = ?, release_date = ?,
 			developer = ?, publisher = ?, genres = ?, rating = ?,
 			meta_source = ?, meta_sources = ?,
-			art_cover = ?, art_hero = ?, art_logo = ?, art_banner = ?, art_screenshots = ?,
+			art_cover = ?, art_hero = ?, art_logo = ?, art_banner = ?, art_screenshots = ?, art_videos = ?,
 			meta_updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		m.IGDBID, m.NameCN, m.Summary, m.ReleaseDate,
 		m.Developer, m.Publisher, string(genres), m.Rating,
 		m.Source, string(sources),
-		m.Cover, m.Hero, m.Logo, m.Banner, string(shots),
+		m.Cover, m.Hero, m.Logo, m.Banner, string(shots), string(videos),
 		id,
 	)
 	return err
@@ -109,7 +111,7 @@ func (s *Store) ClearMetadata(id int64) error {
 			igdb_id = 0, name_cn = '', summary = '', release_date = '',
 			developer = '', publisher = '', genres = '', rating = 0,
 			meta_source = '', meta_sources = '',
-			art_cover = '', art_hero = '', art_logo = '', art_banner = '', art_screenshots = '',
+			art_cover = '', art_hero = '', art_logo = '', art_banner = '', art_screenshots = '', art_videos = '',
 			meta_updated_at = NULL
 		WHERE id = ?`, id)
 	return err
@@ -120,21 +122,22 @@ const metaSelectColumns = `coalesce(igdb_id,0), coalesce(name_cn,''), coalesce(s
 	coalesce(genres,''), coalesce(rating,0), coalesce(meta_source,''),
 	coalesce(meta_sources,''), coalesce(art_cover,''), coalesce(art_hero,''),
 	coalesce(art_logo,''), coalesce(art_banner,''), coalesce(art_screenshots,''),
-	meta_updated_at`
+	coalesce(art_videos,''), meta_updated_at`
 
 func scanMeta(scan func(...any) error) (*Meta, error) {
 	var m Meta
-	var genres, sources, shots string
+	var genres, sources, shots, videos string
 	var updated sql.NullTime
 	if err := scan(
 		&m.IGDBID, &m.NameCN, &m.Summary, &m.ReleaseDate, &m.Developer, &m.Publisher,
 		&genres, &m.Rating, &m.Source, &sources,
-		&m.Cover, &m.Hero, &m.Logo, &m.Banner, &shots, &updated,
+		&m.Cover, &m.Hero, &m.Logo, &m.Banner, &shots, &videos, &updated,
 	); err != nil {
 		return nil, err
 	}
 	m.Genres = decodeStringList(genres)
 	m.Screenshots = decodeStringList(shots)
+	m.Videos = decodeStringList(videos)
 	if sources != "" {
 		_ = json.Unmarshal([]byte(sources), &m.Sources)
 	}

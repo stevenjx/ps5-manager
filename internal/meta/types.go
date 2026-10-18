@@ -43,6 +43,7 @@ const (
 	FieldLogo        = "logo"
 	FieldBanner      = "banner"
 	FieldScreenshots = "screenshots"
+	FieldVideos      = "videos"
 )
 
 // Artwork 高清素材（均为可直接访问的图片 URL）
@@ -52,6 +53,7 @@ type Artwork struct {
 	Logo        string   `json:"logo"`        // 无水印透明 Logo
 	Banner      string   `json:"banner"`      // 横版 Banner
 	Screenshots []string `json:"screenshots"` // 官方截图
+	Videos      []string `json:"videos"`      // 宣传视频的 YouTube ID
 }
 
 // Result 一次刮削的归一化结果。
@@ -125,6 +127,7 @@ func (r *Result) Merge(other *Result) {
 	r.setStr(FieldLogo, other.Source, &r.Artwork.Logo, other.Artwork.Logo)
 	r.setStr(FieldBanner, other.Source, &r.Artwork.Banner, other.Artwork.Banner)
 	r.setList(FieldScreenshots, other.Source, &r.Artwork.Screenshots, other.Artwork.Screenshots)
+	r.setList(FieldVideos, other.Source, &r.Artwork.Videos, other.Artwork.Videos)
 
 	if r.Rating == 0 && other.Rating > 0 {
 		r.Rating = other.Rating

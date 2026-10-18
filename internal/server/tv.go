@@ -72,6 +72,13 @@ type tvPackage struct {
 	DownloadURL string `json:"download_url"`
 }
 
+// tvMedia 详情页媒体画廊的一项：官方截图或宣传视频。
+type tvMedia struct {
+	Kind  string `json:"kind"`  // image | video
+	URL   string `json:"url"`   // 图片代理地址，或视频的 YouTube 观看地址
+	Thumb string `json:"thumb"` // 缩略图（视频用 YouTube 封面）
+}
+
 // tvPage 详情页数据
 type tvPage struct {
 	GameID      int64       `json:"game_id"` // 数据库主键，用于 /api/v1/games/{id}/art
@@ -82,9 +89,51 @@ type tvPage struct {
 	ReleaseDate string      `json:"release_date"`
 	Rating      float64     `json:"rating"`
 	Screenshots []string    `json:"screenshots"`
+	Media       []tvMedia   `json:"media"` // 画廊数据：截图在前，视频在后
 	Packages    []tvPackage `json:"packages"`
 	DLCCount    int         `json:"dlc_count"`
 	PatchCount  int         `json:"patch_count"`
+}
+
+// buildTVMedia 组装详情页媒体画廊：官方截图在前，宣传视频在后。
+//
+// 一张截图都没有时用 Hero / 封面兜底，保证画廊不会空白——
+// 这一点对「没配 IGDB Key」的用户尤其重要（他们拿不到官方截图）。
+func buildTVMedia(base *store.Package, m *store.Meta) []tvMedia {
+	out := make([]tvMedia, 0, 12)
+
+	if m != nil {
+		for i := range m.Screenshots {
+			u := "/api/v1/games/" + itoa(base.ID) + "/art?kind=screenshot&i=" + itoa(int64(i))
+			out = append(out, tvMedia{Kind: "image", URL: u, Thumb: u})
+		}
+	}
+
+	// 视频排在最后：缩略图走 YouTube 官方封面，点击在浏览器里打开，
+	// 不做站内 embed——避免网络不通时留一块空白播放器。
+	if m != nil {
+		for _, id := range m.Videos {
+			id = strings.TrimSpace(id)
+			if len(id) != 11 {
+				continue
+			}
+			out = append(out, tvMedia{
+				Kind:  "video",
+				URL:   "https://www.youtube.com/watch?v=" + id,
+				Thumb: "https://img.youtube.com/vi/" + id + "/hqdefault.jpg",
+			})
+		}
+	}
+
+	if len(out) > 0 {
+		return out
+	}
+
+	fallback := "/api/v1/games/" + itoa(base.ID) + "/art?kind=hero"
+	if m == nil || (m.Hero == "" && m.Banner == "") {
+		fallback = "/api/v1/games/" + itoa(base.ID) + "/icon?mode=cover"
+	}
+	return []tvMedia{{Kind: "image", URL: fallback, Thumb: fallback}}
 }
 
 // ---------- 目录构建 ----------
@@ -329,6 +378,7 @@ func (h *ServerHandler) handleTVPage(w http.ResponseWriter, r *http.Request) {
 		page.Rating = m.Rating
 		page.Screenshots = m.Screenshots
 	}
+	page.Media = buildTVMedia(base, m)
 
 	for _, p := range pkgs {
 		kind := p.Category

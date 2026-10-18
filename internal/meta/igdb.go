@@ -60,7 +60,7 @@ const (
 
 // igdbQueryFields 请求字段，均为 IGDB game 实体标准字段
 const igdbQueryFields = "fields id,name,summary,storyline,first_release_date,rating,total_rating," +
-	"url,category,genres.name,cover.url,artworks.url,screenshots.url," +
+	"url,category,genres.name,cover.url,artworks.url,screenshots.url,videos.video_id," +
 	"involved_companies.company.name,involved_companies.developer,involved_companies.publisher," +
 	"platforms.id,platforms.name;"
 
@@ -72,6 +72,11 @@ type igdbNamed struct {
 
 type igdbImage struct {
 	URL string `json:"url"`
+}
+
+// igdbVideo IGDB 的宣传视频（YouTube）
+type igdbVideo struct {
+	VideoID string `json:"video_id"`
 }
 
 type igdbInvolvedCompany struct {
@@ -101,6 +106,7 @@ type igdbGame struct {
 	Cover             *igdbImage            `json:"cover"`
 	Artworks          []igdbImage           `json:"artworks"`
 	Screenshots       []igdbImage           `json:"screenshots"`
+	Videos            []igdbVideo           `json:"videos"`
 	InvolvedCompanies []igdbInvolvedCompany `json:"involved_companies"`
 	Platforms         []igdbPlatform        `json:"platforms"`
 }
@@ -417,6 +423,19 @@ func convertIGDB(g igdbGame, src Source) *Result {
 	if len(shots) > 0 {
 		r.Artwork.Screenshots = shots
 		r.Sources[FieldScreenshots] = src
+	}
+
+	// 宣传视频：只保留合法的 YouTube ID（11 位），前端用它拼 embed 地址
+	videos := make([]string, 0, len(g.Videos))
+	for _, v := range g.Videos {
+		id := strings.TrimSpace(v.VideoID)
+		if len(id) == 11 {
+			videos = append(videos, id)
+		}
+	}
+	if len(videos) > 0 {
+		r.Artwork.Videos = videos
+		r.Sources[FieldVideos] = src
 	}
 	return r
 }

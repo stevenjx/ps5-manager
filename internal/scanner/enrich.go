@@ -299,6 +299,7 @@ func (s *Scanner) persistMeta(gameID int64, r *meta.Result) error {
 		Logo:        r.Artwork.Logo,
 		Banner:      r.Artwork.Banner,
 		Screenshots: r.Artwork.Screenshots,
+		Videos:      r.Artwork.Videos,
 	}
 	if r.Sources != nil {
 		m.Sources = make(map[string]string, len(r.Sources))

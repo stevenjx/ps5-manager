@@ -552,6 +552,123 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .pkg-name { font-size: 0.95rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pkg-size { font-family: "JetBrainsMono", monospace; font-size: 0.82rem; color: var(--muted); }
 
+/* ---------- 媒体画廊（PlayStation 官网式） ---------- */
+.gallery { display: flex; flex-direction: column; gap: 0.9rem; }
+
+.gallery-stage {
+  position: relative;
+  width: 100%;
+  max-width: 70rem;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.9rem;
+  overflow: hidden;
+  background: var(--surface);
+  cursor: pointer;
+  transition: box-shadow 0.3s var(--ease), transform 0.3s var(--ease);
+}
+.gallery-stage.is-focused {
+  box-shadow: 0 0 0 0.14rem var(--accent), 0 1.2rem 3rem rgba(0, 0, 0, 0.6);
+  transform: scale(1.004);
+}
+.gallery-main {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: opacity 0.28s var(--ease);
+}
+/* 视频只能拿到 4:3 封面，用 contain 避免裁掉播放标识 */
+.gallery-main.is-video { object-fit: contain; background: #000; }
+.gallery-main.is-fading { opacity: 0; }
+
+.gallery-nav {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 3.25rem; height: 3.25rem;
+  display: grid; place-items: center;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.62);
+  color: var(--fg);
+  font-size: 1.9rem; line-height: 1; font-weight: 300;
+  backdrop-filter: blur(0.4rem);
+  transition: background 0.2s, box-shadow 0.25s, transform 0.2s var(--ease), opacity 0.2s;
+  opacity: 0.92;
+}
+.gallery-nav.is-prev { left: 1rem; }
+.gallery-nav.is-next { right: 1rem; }
+.gallery-nav:hover { background: rgba(0, 0, 0, 0.82); opacity: 1; }
+.gallery-nav.is-focused {
+  background: rgba(0, 0, 0, 0.9);
+  box-shadow: 0 0 0 0.14rem var(--accent), 0 0 1.6rem rgba(255, 255, 255, 0.4);
+  transform: translateY(-50%) scale(1.08);
+}
+
+.gallery-count, .gallery-badge {
+  position: absolute; bottom: 0.9rem;
+  font-size: 0.95rem; color: var(--fg);
+  background: rgba(0, 0, 0, 0.62);
+  padding: 0.22rem 0.7rem; border-radius: 999px;
+  backdrop-filter: blur(0.35rem);
+  font-variant-numeric: tabular-nums;
+}
+.gallery-count { right: 0.9rem; }
+.gallery-badge { left: 0.9rem; }
+
+/* 圆点指示器：当前项拉长成短横条（PlayStation 官网的做法） */
+.gallery-dots {
+  display: flex; align-items: center; gap: 0.5rem;
+  padding: 0.2rem 0.1rem;
+}
+.gallery-dot {
+  width: 0.5rem; height: 0.5rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.26);
+  transition: width 0.28s var(--ease), background 0.2s, box-shadow 0.25s;
+}
+.gallery-dot.is-active { width: 1.7rem; background: var(--fg); }
+/* 视频项用方形点，和截图区分开 */
+.gallery-dot.is-video { border-radius: 0.14rem; }
+.gallery-dot.is-focused { box-shadow: 0 0 0 0.14rem var(--accent), 0 0 1rem rgba(255, 255, 255, 0.45); }
+
+/* 全屏灯箱 */
+.lightbox {
+  position: fixed; inset: 0; z-index: 70;
+  display: flex; align-items: center; justify-content: center; gap: 1.5rem;
+  padding: 3rem;
+  background: rgba(0, 0, 0, 0.94);
+  animation: fadeIn 0.16s var(--ease-out);
+  outline: none;
+}
+.lb-figure { margin: 0; max-width: min(92vw, 100rem); text-align: center; }
+.lb-img {
+  max-width: 100%; max-height: 82vh;
+  object-fit: contain;
+  border-radius: 0.5rem;
+  box-shadow: 0 2rem 5rem rgba(0, 0, 0, 0.8);
+  background: #000;
+}
+.lb-cap { margin-top: 1rem; font-size: 1rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lb-nav {
+  flex: 0 0 auto;
+  width: 3.75rem; height: 3.75rem;
+  display: grid; place-items: center;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fg);
+  font-size: 2.2rem; line-height: 1; font-weight: 300;
+  transition: background 0.2s, transform 0.2s var(--ease);
+}
+.lb-nav:hover { background: rgba(255, 255, 255, 0.2); transform: scale(1.06); }
+.lb-close {
+  position: absolute; top: 1.6rem; right: 1.6rem;
+  width: 3rem; height: 3rem;
+  display: grid; place-items: center;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fg);
+  font-size: 1.3rem;
+  transition: background 0.2s;
+}
+.lb-close:hover { background: rgba(255, 255, 255, 0.22); }
+
 /* ---------- 底部提示条 ---------- */
 .hints {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
