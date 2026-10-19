@@ -64,7 +64,7 @@
 
 ## 界面
 
-启动后浏览器访问 `http://<主机IP>:8080`（Docker 部署默认映射 `8280`）。
+启动后浏览器访问 `http://<主机IP>:8280`（默认端口 8280，避开最常见的 8080 冲突）。
 
 - **平台选项卡**：PS5 / PS4 / PS3 / Switch 一键切换
 - **视图切换**：封面（2:3 竖版）或图标（方形）两种卡片样式；Switch 同样支持两种模式
@@ -86,7 +86,7 @@
 除桌面端管理界面外，另有一套专为 **1080P / 4K 电视 + 手柄** 设计的全屏界面，交互与视觉移植自开源项目 [Overdrive](https://github.com/half144/overdrive)：
 
 ```
-http://<主机IP>:8080/tv
+http://<主机IP>:8280/tv
 ```
 
 - **入口**：桌面管理界面右上角的 **「▶ TV 大屏模式」** 按钮，或直接访问 `/tv`
@@ -132,6 +132,40 @@ http://<主机IP>:8080/tv
 在详情页按 ✕ 即可把选中的包下发给 PS5：服务端会生成局域网直链并调用 `internal/installer` 异步推送，卡片右下角显示实时进度条。
 
 首次使用若未配置 PS5 地址，前端会自动调用局域网发现（`/api/v1/devices`）取第一台设备；成功一次后会记住该地址（`tv_ps5_ip`）。
+
+---
+
+## Overdrive 专属协议
+
+面向 PS5 上的 Overdrive 客户端提供一组**只读**接口，与桌面管理界面完全隔离：
+
+- **只暴露 PS5 / PS4**。PS3 与 Switch 在 manifest、releases、下载地址里全部不可见（后端白名单 `overdrivePlatforms` 统一过滤）
+- **全局 CORS**：中间件包在最外层，网页端可直接 fetch；`Range` / `Content-Range` 等头也已通过 `Access-Control-Expose-Headers` 暴露
+- **离线优先**：命中 `config/overdrive_games/{TitleID}.json` 时零网络返回官方素材
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/overdrive/ping` | 秒级探活，不查库；返回服务名、时间与支持的平台 |
+| `GET /api/overdrive/manifest` | 在库 PS5 / PS4 游戏清单（只列本体，带补丁 / DLC 标记与包数量） |
+| `GET /api/overdrive/releases/{title_id}` | 该游戏的直装 Release 数组，顺序固定 **本体 → 补丁 → DLC** |
+
+`releases` 里的 `url` 是绝对地址（`http://<EXTERNAL_IP>:8280/download/{id}/{filename}`），
+下载响应固定带 `Accept-Ranges: bytes` 与 `Content-Disposition`（含 RFC 5987 的 `filename*=UTF-8''`，中文文件名不乱码）。
+
+### 本地离线元数据
+
+`config/overdrive_games/` 下按 `{TitleID}.json` 存放官方素材（封面 / Hero / 透明 Logo / 评分 / 多段图文简介 / 截图）。
+刮削流水线把它排在**第 0 位**：命中且已具备「简介 + 封面」时直接短路，不再发起任何网络请求——
+这是无 IGDB Key 时也能拿到完整官方素材的主要途径。
+
+### 多平台分目录
+
+```bash
+PS5_DIR=/volume1/PS5 PS4_DIR=/volume1/PS4 PS3_DIR=/volume1/PS3 SWITCH_DIR=/volume1/Switch
+```
+
+环境变量优先于界面里配置的目录；某个平台设了环境变量后不再读取该平台的数据库设置，
+避免新旧路径同时被扫描。未设置的平台回退到 settings 表 / `PKG_DIR`。
 
 ---
 
@@ -294,7 +328,8 @@ go build -o ps5-manager ./cmd/server
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `PORT` | `8080` | HTTP 服务端口（命令行 `-port` 优先级更高） |
+| `PORT` | `8280` | HTTP 服务端口（命令行 `-port` 优先级更高） |
+| `PS5_DIR` / `PS4_DIR` / `PS3_DIR` / `SWITCH_DIR` | 空 | 各平台游戏目录；设置后优先于界面配置的目录 |
 | `CONFIG_DIR` | `config` | 数据库 / 封面 / 缓存的存放根目录 |
 | `PKG_DIR` | `games` | 游戏文件扫描根目录 |
 | `EXTERNAL_IP` | 自动探测 | PS5 下载 PKG 时使用的本机局域网 IP |
@@ -329,7 +364,7 @@ go build -o ps5-manager ./cmd/server
 ### 命令行参数
 
 ```
--port int         Web 服务端口（默认 8080）
+-port int         Web 服务端口（默认 8280）
 -db string        数据库文件路径（默认 config/data.db）
 -covers string    封面存储目录（默认 config/covers）
 -games string     游戏文件目录（默认 $PKG_DIR 或 games）

@@ -54,6 +54,10 @@ type Config struct {
 	// BangumiURL Bangumi API 基址（可覆盖，便于自建或测试）
 	BangumiURL string
 
+	// OverdriveDir 本地离线元数据根目录（其下的 overdrive_games/ 存放 {TitleID}.json）。
+	// 这是整条链路里最快的一环：纯本地文件读取，零网络、零延迟、免 Key。
+	OverdriveDir string
+
 	// Language 语言优先级（RomM LANGUAGES 的 ISO 码）
 	Language []string
 	// Region 地区优先级（RomM REGION_NAME_TO_PROVIDER_SHORTCODE 的 shortcode）

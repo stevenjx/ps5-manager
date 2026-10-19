@@ -299,12 +299,32 @@ func (s *Store) SetSetting(key, val string) error {
 	return err
 }
 
-// GetScanDirs 获取所有配置的扫描目录（去重）
+// platformDirSettings 平台目录的 settings 键 → 环境变量名。
+//
+// 环境变量优先于数据库设置：容器化 / 多盘部署时，改 compose 的 env 即可
+// 切换目录，不需要再进界面改一遍（也避免两份配置不一致）。
+var platformDirSettings = []struct {
+	Setting string
+	Env     string
+}{
+	{"ps5_dir", "PS5_DIR"},
+	{"ps4_dir", "PS4_DIR"},
+	{"ps3_dir", "PS3_DIR"},
+	{"switch_dir", "SWITCH_DIR"},
+}
+
+// GetScanDirs 获取所有配置的扫描目录（去重）。
+//
+// 优先级：环境变量（PS5_DIR / PS4_DIR / PS3_DIR / SWITCH_DIR）> settings 表 > defaultDir。
+// 某个平台设了环境变量后就不再读取该平台的 settings，避免新旧路径同时被扫描。
 func (s *Store) GetScanDirs(defaultDir string) []string {
 	dirSet := make(map[string]bool)
-	keys := []string{"ps5_dir", "ps4_dir", "switch_dir"}
-	for _, k := range keys {
-		val, err := s.GetSetting(k)
+	for _, item := range platformDirSettings {
+		if v := strings.TrimSpace(os.Getenv(item.Env)); v != "" {
+			dirSet[v] = true
+			continue
+		}
+		val, err := s.GetSetting(item.Setting)
 		if err == nil && strings.TrimSpace(val) != "" {
 			dirSet[strings.TrimSpace(val)] = true
 		}

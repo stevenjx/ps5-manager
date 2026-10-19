@@ -42,6 +42,18 @@ var dlcContentLabelMarkers = []string{
 	"DLC", "EXPANSION", "ADDON", "ADD-ON", "SEASONPASS", "SEASON_PASS", "UPGRADE",
 }
 
+// patchFileMarkers 文件名中出现的补丁标记。
+//
+// 刻意带上前导分隔符（-patch / _patch / .patch / " patch"），避免把
+// "Patch Quest" 这类游戏名误判成补丁。PS5/PS4 的补丁与本体共用 TitleID，
+// 文件名是唯一可靠的离线线索（param.json 里的 CATEGORY=gp 才是权威值）。
+var patchFileMarkers = []string{
+	"-patch", "_patch", ".patch", " patch", "-update", "_update", "补丁", "升级档",
+}
+
+// patchContentLabelMarkers ContentID 内容标签中的补丁关键词
+var patchContentLabelMarkers = []string{"-PATCH", "_PATCH", "-UPDATE", "_UPDATE"}
+
 // DetectCategory 综合文件路径、标题与 ContentID 判定内容类型
 // 返回 "game"（游戏本体）或 "dlc"（追加内容）
 func DetectCategory(filePath, title, contentID string) string {
@@ -72,6 +84,20 @@ func DetectCategory(filePath, title, contentID string) string {
 	for _, m := range dlcContentLabelMarkers {
 		if strings.Contains(upperLabel, m) {
 			return "dlc"
+		}
+	}
+
+	// 4. 补丁：文件名 / 标题带补丁标记，或 ContentID 标签含 PATCH / UPDATE。
+	//    排在 DLC 之后——DLC 的判定更明确，先命中先返回。
+	lowerName := strings.ToLower(filepath.Base(filePath))
+	for _, m := range patchFileMarkers {
+		if strings.Contains(lowerName, m) || strings.Contains(lowerTitle, m) {
+			return "patch"
+		}
+	}
+	for _, m := range patchContentLabelMarkers {
+		if strings.Contains(upperLabel, m) {
+			return "patch"
 		}
 	}
 

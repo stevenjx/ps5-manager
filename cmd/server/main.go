@@ -117,9 +117,13 @@ func main() {
 	handler.RegisterRoutes(mux)
 
 	srv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", *port),
-		Handler: mux,
+		Addr: fmt.Sprintf(":%d", *port),
+		// 全局 CORS：Overdrive 的网页端可直接 fetch 这些只读接口
+		Handler: server.CORS(mux),
 	}
+
+	log.Printf("[Dirs] 扫描目录: %v（环境变量 PS5_DIR/PS4_DIR/PS3_DIR/SWITCH_DIR 优先）",
+		st.GetScanDirs(*gamesDir))
 
 	go func() {
 		log.Printf("PS5 Manager listening on http://0.0.0.0:%d", *port)
@@ -141,6 +145,12 @@ func main() {
 	log.Println("Server stopped cleanly.")
 }
 
+// DefaultPort 默认监听端口。
+//
+// 选 8280 而不是 8080：8080 是最容易撞车的端口（各种开发服务器 / 反代默认值），
+// 而 Overdrive 客户端需要稳定的固定端口来拼下载地址。
+const DefaultPort = 8280
+
 // defaultPort 默认监听端口，可用环境变量 PORT 覆盖（与 Dockerfile / docker-compose 一致）。
 // 命令行 -port 优先级最高。
 func defaultPort() int {
@@ -149,7 +159,7 @@ func defaultPort() int {
 			return n
 		}
 	}
-	return 8080
+	return DefaultPort
 }
 
 // defaultWatchInterval 默认的实时目录监测间隔，可用环境变量 WATCH_INTERVAL 覆盖

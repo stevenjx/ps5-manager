@@ -19,6 +19,14 @@ services:
       # 游戏目录实时监测间隔（新增/删除文件后自动更新），默认 5s；设为 0 可关闭
       - WATCH_INTERVAL=5s
 
+      # ================= 多平台分目录（可选）=================
+      # 设置后优先于界面里配置的目录；未设置的平台回退到界面设置 / PKG_DIR。
+      # 注意：Overdrive 接口只暴露 PS5 / PS4，PS3 与 Switch 严格隔离。
+      # - PS5_DIR=/packages/PS5
+      # - PS4_DIR=/packages/PS4
+      # - PS3_DIR=/packages/PS3
+      # - SWITCH_DIR=/packages/Switch
+
       # ================= 元数据刮削 =================
       # 以下 5 个数据源【无需任何 API Key】即可工作（含中文名与中文简介）：
       #   本地 gamelist.xml（中文简介/译名）· Bangumi 番组计划（中文名/中文简介）

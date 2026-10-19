@@ -72,6 +72,20 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 	out := newResult()
 	var errs []error
 
+	// ---- 0) Overdrive 本地离线元数据（零网络 / 零延迟 / 免 Key）----
+	//
+	// config/overdrive_games/{TitleID}.json 是随仓库分发的官方素材整理结果，
+	// 命中后若已具备「简介 + 封面」就直接短路，后续所有在线源都不再请求——
+	// 这正是 Overdrive 客户端需要的「秒开」体验。
+	if p.cfg.OverdriveDir != "" && t.TitleID != "" {
+		if od := overdriveAsResult(p.cfg.OverdriveDir, t.TitleID); od != nil {
+			out.Merge(od)
+			if out.Summary != "" && out.Artwork.Cover != "" {
+				return out, nil
+			}
+		}
+	}
+
 	// ---- 1) 本地 gamelist.xml（中文优先，离线可用）----
 	if p.gamelist != nil {
 		if gl, err := p.gamelist.Lookup(ctx, t, scanRoot); err != nil {

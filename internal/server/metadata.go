@@ -199,6 +199,10 @@ func BuildPipeline(st *store.Store, configDir string) *meta.Pipeline {
 		}
 	}
 
+	// 本地离线元数据目录：config/overdrive_games/{TitleID}.json
+	// 优先级最高（见 Pipeline.Scrape 第 0 步），命中即短路，不发任何网络请求。
+	cfg.OverdriveDir = configDir
+
 	return meta.NewPipeline(cfg, cfg.CacheDirFor(configDir))
 }
 

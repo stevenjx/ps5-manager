@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -72,6 +73,9 @@ func (h *ServerHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/metadata/status", h.handleMetadataStatus)
 	mux.HandleFunc("/api/v1/metadata/settings", h.handleMetadataSettings)
 	mux.HandleFunc("/api/v1/metadata/scrape", h.handleScrapeAll)
+
+	// Overdrive 专属协议（只读，只暴露 PS5 / PS4）
+	h.registerOverdriveRoutes(mux)
 
 	// TV 大屏端（Overdrive 风格）：手柄驱动的目录 / 详情 / 安装
 	mux.HandleFunc("/api/tv/catalog", h.handleTVCatalog)
@@ -779,9 +783,25 @@ func (*ServerHandler) handleProgress(w http.ResponseWriter, _ *http.Request) {
 	w.Write([]byte(`{"data":[]}`))
 }
 
+// handleDownload 直连下载 PKG。
+//
+// 支持两种路径形态：
+//
+//	/download/{id}
+//	/download/{id}/{filename}   ← Overdrive 用这种，URL 里带真实文件名
+//
+// 响应固定带 Accept-Ranges（断点续传 / 分片下载）与 Content-Disposition
+// （PS5 守护进程与浏览器都能拿到正确的文件名）。
 func (h *ServerHandler) handleDownload(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/download/")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+	rest := strings.TrimPrefix(r.URL.Path, "/download/")
+	if rest == "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	// 第一段是记录 ID，其余作为文件名（可为空）
+	idPart, namePart, _ := strings.Cut(rest, "/")
+	id, err := strconv.ParseInt(strings.TrimSpace(idPart), 10, 64)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -791,6 +811,17 @@ func (h *ServerHandler) handleDownload(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+
+	// 文件名优先级：URL 里的 > 磁盘上的。filepath.Base 防目录穿越（../）。
+	name := filepath.Base(pkgItem.FilePath)
+	if namePart != "" {
+		if decoded, derr := url.PathUnescape(namePart); derr == nil && strings.TrimSpace(decoded) != "" {
+			name = filepath.Base(decoded)
+		}
+	}
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = pkgItem.TitleID + ".pkg"
 	}
 
 	file, err := os.Open(pkgItem.FilePath)
@@ -808,7 +839,29 @@ func (h *ServerHandler) handleDownload(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Accept-Ranges", "bytes")
-	http.ServeContent(w, r, filepath.Base(pkgItem.FilePath), stat.ModTime(), file)
+	w.Header().Set("Content-Disposition", contentDisposition(name))
+	// ServeContent 会依据 Range 头输出 206 + Content-Range，并复用上面的头
+	http.ServeContent(w, r, name, stat.ModTime(), file)
+}
+
+// contentDisposition 生成兼容中文文件名的 Content-Disposition。
+//
+// 老客户端只认 filename=，现代客户端优先 filename*=UTF-8”。
+// 两者都给，且 filename= 里的非 ASCII 字符替换成下划线，避免头部出现裸字节。
+func contentDisposition(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if r < 0x20 || r > 0x7E || r == '"' || r == '\\' {
+			b.WriteByte('_')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	ascii := b.String()
+	if ascii == "" {
+		ascii = "download.pkg"
+	}
+	return `attachment; filename="` + ascii + `"; filename*=UTF-8''` + url.PathEscape(name)
 }
 
 func (*ServerHandler) detectSubnetCIDR() string {

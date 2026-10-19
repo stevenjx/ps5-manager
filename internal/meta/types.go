@@ -26,6 +26,7 @@ const (
 	SourcePlaymatch Source = "playmatch" // Playmatch 哈希匹配（免 Key）
 	SourceIGDB      Source = "igdb"      // IGDB 官方元数据
 	SourceSGDB      Source = "sgdb"      // SteamGridDB 高清素材
+	SourceOverdrive Source = "overdrive" // Overdrive 本地离线元数据（config/overdrive_games）
 )
 
 // 可被流水线填充的字段名（用于记录「每个字段来自哪个源」）

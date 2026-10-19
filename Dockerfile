@@ -18,12 +18,20 @@ RUN apk add --no-cache ca-certificates tzdata sqlite-libs
 WORKDIR /app
 COPY --from=builder /app/ps5-manager /app/ps5-manager
 
-EXPOSE 8080
+# 8280：避开 8080（最常见的端口冲突），Overdrive 客户端也用它拼下载地址
+EXPOSE 8280
 
-ENV PORT=8080
+ENV PORT=8280
 ENV PKG_DIR=/packages
 ENV CONFIG_DIR=/config
 ENV EXTERNAL_IP=127.0.0.1
+
+# 多平台分目录（可选）：设置后优先于界面里配置的目录。
+# 未设置的平台回退到 settings 表 / PKG_DIR。
+# ENV PS5_DIR=/packages/PS5
+# ENV PS4_DIR=/packages/PS4
+# ENV PS3_DIR=/packages/PS3
+# ENV SWITCH_DIR=/packages/Switch
 
 # 元数据刮削：以下默认值均为「免 Key」数据源，无需任何 API Key 即可工作。
 # IGDB_CLIENT_ID / IGDB_CLIENT_SECRET / STEAMGRIDDB_API_KEY 为可选增强，
