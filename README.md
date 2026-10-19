@@ -158,6 +158,27 @@ http://<主机IP>:8280/tv
 刮削流水线把它排在**第 0 位**：命中且已具备「简介 + 封面」时直接短路，不再发起任何网络请求——
 这是无 IGDB Key 时也能拿到完整官方素材的主要途径。
 
+**跨区回退**：同一款游戏在不同区的 TitleID 并不相同（例如《刺客信条：影》港版 `PPSA26397`、
+欧美版 `PPSA20397`）。只按 ID 匹配会让这类记录整片落空，因此 TitleID 未命中时还会
+按游戏名再找一次——名称会先做规范化（去掉 `™ ® ©`、撇号、标点，统一大小写），
+完全同名才算命中，并按平台（PS5 / PS4）消歧，不做模糊匹配以免把不同作品串到一起。
+
+> 名称来源于文件名或 PKG 内的 TITLE。如果文件名只有编号（`PPSA26397.pkg`）且 PKG 里读不到标题，
+> 就没有可用于匹配的名称，只能按 ID 命中。建议保持 `游戏名 [TitleID].pkg` 的命名。
+
+排查未命中时可以先看文件是否存在：
+
+```bash
+ls config/overdrive_games/ | grep PPSA26397        # 直接确认编号
+python3 - <<'PY'
+import json, glob
+for f in glob.glob('config/overdrive_games/*.json'):
+    d = json.load(open(f, encoding='utf-8'))
+    if 'shadows' in (d.get('title') or '').lower():
+        print(f, d['title'], d['platform'])
+PY
+```
+
 ### 多平台分目录
 
 ```bash

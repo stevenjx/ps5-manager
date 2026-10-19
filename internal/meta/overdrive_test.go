@@ -166,3 +166,81 @@ func TestOverdriveAsResult(t *testing.T) {
 		t.Errorf("未命中应返回 nil，实际 %+v", got)
 	}
 }
+
+func TestNormalizeGameName(t *testing.T) {
+	same := [][2]string{
+		{"Assassin's Creed® Shadows", "Assassins Creed Shadows"},
+		{"Assassin's Creed™ Black Flag Resynced", "assassins creed black flag resynced"},
+		{"  Marvel’s  Spider-Man 2  ", "marvels spider man 2"},
+		{"Sekiro™: Shadows Die Twice", "sekiro shadows die twice"},
+	}
+	for _, pair := range same {
+		if a, b := normalizeGameName(pair[0]), normalizeGameName(pair[1]); a != b {
+			t.Errorf("应等价:\n  %q -> %q\n  %q -> %q", pair[0], a, pair[1], b)
+		}
+	}
+	// 不同作品不能被压成同一个 key
+	if normalizeGameName("Assassin's Creed Shadows") == normalizeGameName("Assassin's Creed Odyssey") {
+		t.Error("不同作品不应等价")
+	}
+}
+
+func TestLookupOverdriveByNameFallback(t *testing.T) {
+	dir := t.TempDir()
+	// 模拟「欧美版编号」的离线数据
+	writeOverdriveJSON(t, dir, "PPSA20397", `{
+	  "id":"PPSA20397","title":"Assassin's Creed® Shadows","platform":"ps5",
+	  "developer":"Ubisoft Quebec","release_date":"2025-03-19","metacritic":82,
+	  "cover":"https://img.example.com/ac.jpg",
+	  "summary":"第一段","about":["第一段","第二段"],
+	  "shots":[{"url":"https://img.example.com/s1.jpg"}]
+	}`)
+
+	// 用户手上是港版编号 PPSA26397，按 ID 查不到
+	if _, ok := LookupOverdriveGame(dir, "PPSA26397"); ok {
+		t.Fatal("PPSA26397 不应按 ID 命中")
+	}
+
+	// 按名称回退应命中（名称来自文件夹，可能没有 ® 或带不同标点）
+	for _, name := range []string{
+		"Assassin's Creed® Shadows",
+		"Assassins Creed Shadows",
+		"assassin's creed shadows",
+	} {
+		m, ok := LookupOverdriveGameByName(dir, name, "PS5")
+		if !ok || m == nil {
+			t.Fatalf("%q 应命中名称回退", name)
+		}
+		if m.Developer != "Ubisoft Quebec" || len(m.Screenshots) != 1 {
+			t.Errorf("%q 命中的数据不完整: %+v", name, m)
+		}
+	}
+
+	// 完全不同名不应命中
+	if _, ok := LookupOverdriveGameByName(dir, "Assassin's Creed Odyssey", "PS5"); ok {
+		t.Error("不同作品不应命中")
+	}
+}
+
+func TestLookupOverdriveByNamePlatformDisambiguation(t *testing.T) {
+	dir := t.TempDir()
+	writeOverdriveJSON(t, dir, "PPSA11111", `{
+	  "id":"PPSA11111","title":"Same Game","platform":"ps5","developer":"PS5 Studio",
+	  "cover":"https://img.example.com/ps5.jpg","summary":"ps5"
+	}`)
+	writeOverdriveJSON(t, dir, "CUSA22222", `{
+	  "id":"CUSA22222","title":"Same Game","platform":"ps4","developer":"PS4 Studio",
+	  "cover":"https://img.example.com/ps4.jpg","summary":"ps4"
+	}`)
+
+	if m, ok := LookupOverdriveGameByName(dir, "Same Game", "PS5"); !ok || m.Developer != "PS5 Studio" {
+		t.Errorf("PS5 应选到 PS5 条目，实际 %+v", m)
+	}
+	if m, ok := LookupOverdriveGameByName(dir, "Same Game", "PS4"); !ok || m.Developer != "PS4 Studio" {
+		t.Errorf("PS4 应选到 PS4 条目，实际 %+v", m)
+	}
+	// 不指定平台时取第一个（顺序不定，但必须命中一个）
+	if _, ok := LookupOverdriveGameByName(dir, "Same Game", ""); !ok {
+		t.Error("不指定平台也应命中")
+	}
+}

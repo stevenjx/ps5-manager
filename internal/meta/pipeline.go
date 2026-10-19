@@ -77,8 +77,20 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 	// config/overdrive_games/{TitleID}.json 是随仓库分发的官方素材整理结果，
 	// 命中后若已具备「简介 + 封面」就直接短路，后续所有在线源都不再请求——
 	// 这正是 Overdrive 客户端需要的「秒开」体验。
-	if p.cfg.OverdriveDir != "" && t.TitleID != "" {
-		if od := overdriveAsResult(p.cfg.OverdriveDir, t.TitleID); od != nil {
+	if p.cfg.OverdriveDir != "" {
+		var od *Result
+		if t.TitleID != "" {
+			od = overdriveAsResult(p.cfg.OverdriveDir, t.TitleID)
+		}
+		// TitleID 未命中时按名称回退：同一游戏在不同区的编号并不相同
+		// （港版 PPSA26397 vs 欧美版 PPSA20397），只按 ID 匹配会整片落空。
+		if od == nil {
+			name := strings.TrimSpace(t.GameName)
+			if name != "" && !strings.EqualFold(name, t.TitleID) {
+				od = overdriveAsResultByName(p.cfg.OverdriveDir, name, t.Platform)
+			}
+		}
+		if od != nil {
 			out.Merge(od)
 			if out.Summary != "" && out.Artwork.Cover != "" {
 				return out, nil

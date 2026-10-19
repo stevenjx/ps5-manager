@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"unicode"
 
 	"ps5-manager/internal/store"
 )
@@ -186,6 +188,148 @@ func strconvItoa(n int) string {
 // 与 LookupOverdriveGame 共用同一份解析逻辑，避免两处字段映射漂移。
 func overdriveAsResult(configDir, titleID string) *Result {
 	m, ok := LookupOverdriveGame(configDir, titleID)
+	if !ok {
+		return nil
+	}
+	r := newResult()
+	r.Source = SourceOverdrive
+	r.Summary = m.Summary
+	r.Developer = m.Developer
+	r.Publisher = m.Publisher
+	r.ReleaseDate = m.ReleaseDate
+	r.Genres = m.Genres
+	r.Rating = m.Rating
+	r.Artwork.Cover = m.Cover
+	r.Artwork.Hero = m.Hero
+	r.Artwork.Logo = m.Logo
+	r.Artwork.Screenshots = m.Screenshots
+	for k, v := range m.Sources {
+		r.Sources[k] = Source(v)
+	}
+	return r
+}
+
+// ---------- 名称回退索引 ----------
+//
+// 同一个游戏在不同区（港版 / 欧美版）的 TitleID 并不相同，例如
+// 《Assassin's Creed Shadows》在离线库里是 PPSA20397，用户手上的港版是 PPSA26397。
+// 只按 TitleID 精确匹配会让这类记录全部落空，因此额外维护一份
+// 「规范化游戏名 → 条目」的索引作为回退。
+
+// odEntry 索引中的一条候选。
+type odEntry struct {
+	TitleID  string
+	Platform string // 已转小写：ps5 / ps4
+}
+
+// odNameIndex 懒加载的名称索引（只读，可并发访问）。
+type odNameIndex struct {
+	byName map[string][]odEntry
+}
+
+var (
+	odIndexes = map[string]*odNameIndex{}
+	odIndexMu sync.Mutex
+)
+
+// loadOverdriveIndex 建立（或复用）某配置目录下的名称索引。
+func loadOverdriveIndex(configDir string) *odNameIndex {
+	odIndexMu.Lock()
+	defer odIndexMu.Unlock()
+	if idx, ok := odIndexes[configDir]; ok {
+		return idx
+	}
+
+	idx := &odNameIndex{byName: make(map[string][]odEntry, 2048)}
+	entries, err := os.ReadDir(filepath.Join(configDir, OverdriveGamesSubdir))
+	if err == nil {
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
+				continue
+			}
+			titleID := strings.ToUpper(strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())))
+			data, rerr := os.ReadFile(filepath.Join(configDir, OverdriveGamesSubdir, e.Name()))
+			if rerr != nil {
+				continue
+			}
+			var item OverdriveGameJSON
+			if json.Unmarshal(data, &item) != nil {
+				continue
+			}
+			key := normalizeGameName(item.Title)
+			if key == "" {
+				continue
+			}
+			idx.byName[key] = append(idx.byName[key], odEntry{
+				TitleID:  titleID,
+				Platform: strings.ToLower(strings.TrimSpace(item.Platform)),
+			})
+		}
+	}
+	odIndexes[configDir] = idx
+	return idx
+}
+
+// normalizeGameName 把游戏名压成便于比较的形式。
+//
+// 去掉商标符号、标点与多余空白，并统一大小写：
+// "Assassin's Creed® Shadows" 与 "Assassins Creed Shadows" 会得到同一个 key。
+func normalizeGameName(name string) string {
+	var b strings.Builder
+	b.Grow(len(name))
+	lastSpace := true // 避免开头空格
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r == '™' || r == '®' || r == '©' || r == '℠':
+			continue
+		// 撇号直接删除而不是转空格：Assassin's 与 Assassins 必须等价，
+		// 否则会被拆成 "assassin s" 而匹配不上。
+		case r == '\'' || r == '\u2018' || r == '\u2019' || r == '`':
+			continue
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			b.WriteRune(r)
+			lastSpace = false
+		default:
+			// 标点 / 空白统一折叠成单个空格
+			if !lastSpace {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// LookupOverdriveGameByName 在 TitleID 未命中时按游戏名回退查找。
+//
+// platform 用于消歧（ps4 / ps5 / 大小写不敏感），为空表示不限。
+// 只有规范化后完全同名才算命中——不做模糊匹配，避免把不同作品串到一起。
+func LookupOverdriveGameByName(configDir, name, platform string) (*store.Meta, bool) {
+	key := normalizeGameName(name)
+	if key == "" || configDir == "" {
+		return nil, false
+	}
+	idx := loadOverdriveIndex(configDir)
+	cands := idx.byName[key]
+	if len(cands) == 0 {
+		return nil, false
+	}
+
+	want := strings.ToLower(strings.TrimSpace(platform))
+	for _, c := range cands {
+		if want != "" && c.Platform != "" && c.Platform != want {
+			continue
+		}
+		if m, ok := LookupOverdriveGame(configDir, c.TitleID); ok {
+			return m, true
+		}
+	}
+	return nil, false
+}
+
+// overdriveAsResultByName 名称回退版本的 Result 转换。
+func overdriveAsResultByName(configDir, name, platform string) *Result {
+	m, ok := LookupOverdriveGameByName(configDir, name, platform)
 	if !ok {
 		return nil
 	}
