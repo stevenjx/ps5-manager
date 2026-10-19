@@ -12,6 +12,9 @@ services:
     network_mode: "host"
     environment:
       - PORT=8280
+      # UDP 自动发现端口：PS5 上的 Overdrive 广播探测后由本服务应答。
+      # 设为 0 可关闭（关闭后需在 Overdrive 里手动填 NAS 地址）。
+      - DISCOVERY_PORT=48620
       - CONFIG_DIR=/config
       - PKG_DIR=/packages
       # 留空或设置为 NAS 的实际局域网 IP

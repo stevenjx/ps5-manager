@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"ps5-manager/internal/beacon"
 	"ps5-manager/internal/cover"
 	"ps5-manager/internal/discovery"
 	"ps5-manager/internal/installer"
@@ -132,6 +133,25 @@ func main() {
 		}
 	}()
 
+	// 4.5 局域网自动发现：Overdrive 靠这条 UDP 应答找到本机，无需手动填 IP。
+	//     端口被占用只告警不退出——自动发现是增强项，不能拖垮整个服务。
+	if dp := discoveryPort(); dp > 0 {
+		hostName, _ := os.Hostname()
+		bc, err := beacon.New(dp, *port, hostName)
+		if err != nil {
+			log.Printf("[Beacon] UDP 自动发现未启动: %v", err)
+		} else {
+			log.Printf("[Beacon] UDP 自动发现监听 :%d，应答 HTTP :%d（%s）", bc.Port(), *port, hostName)
+			go func() {
+				if err := bc.Serve(ctx); err != nil {
+					log.Printf("[Beacon] 已停止: %v", err)
+				}
+			}()
+		}
+	} else {
+		log.Printf("[Beacon] UDP 自动发现已关闭（DISCOVERY_PORT=0）")
+	}
+
 	// 5. 优雅关机
 	stopChan := make(chan os.Signal, 1)
 	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM)
@@ -171,4 +191,21 @@ func defaultWatchInterval() time.Duration {
 		}
 	}
 	return 5 * time.Second
+}
+
+// discoveryPort UDP 自动发现端口，DISCOVERY_PORT 覆盖；0 表示关闭。
+//
+// 与 HTTP 端口分开：8280 是给浏览器和 Overdrive 拉清单用的，
+// 48620 只在局域网里回一条很小的应答。
+func discoveryPort() int {
+	v := strings.TrimSpace(os.Getenv("DISCOVERY_PORT"))
+	if v == "" {
+		return beacon.DefaultPort
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 65535 {
+		log.Printf("[Beacon] DISCOVERY_PORT=%q 无效，使用默认 %d", v, beacon.DefaultPort)
+		return beacon.DefaultPort
+	}
+	return n
 }

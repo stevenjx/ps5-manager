@@ -152,6 +152,31 @@ http://<主机IP>:8280/tv
 `releases` 里的 `url` 是绝对地址（`http://<EXTERNAL_IP>:8280/download/{id}/{filename}`），
 下载响应固定带 `Accept-Ranges: bytes` 与 `Content-Disposition`（含 RFC 5987 的 `filename*=UTF-8''`，中文文件名不乱码）。
 
+### 局域网自动发现（UDP）
+
+PS5 上的 Overdrive 不需要手填 NAS 地址：它向局域网广播一条探测，本服务原路回一份 JSON。
+
+```text
+探测（UDP → 255.255.255.255:48620）
+  OVERDRIVE/1 DISCOVER ps5-manager
+
+应答（UDP，回到探测方）
+  {"service":"ps5-manager","version":1,"name":"NAS","http_port":8280,
+   "manifest_path":"/api/overdrive/manifest","platforms":["PS5","PS4"],"time":"..."}
+```
+
+- 只应答，不主动广播，平时不产生流量；报文里出现 `ps5-manager` 即应答，方便用 `nc` 调试
+- 端口由 `DISCOVERY_PORT` 控制（默认 `48620`，设 `0` 关闭）
+- 客户端拿到 `address` + `http_port` 后还会调 `GET /api/overdrive/ping` 校验，
+  只有 `service == "ps5-manager"` 才会使用，避免同网段的其它服务被误认
+- 容器需要 `network_mode: host`（本项目默认如此）才能收到广播；桥接网络下需自行映射 `48620/udp`
+
+手工验证：
+
+```bash
+printf 'OVERDRIVE/1 DISCOVER ps5-manager' | nc -u -w1 192.168.1.10 48620
+```
+
 ### 本地离线元数据
 
 `config/overdrive_games/` 下按 `{TitleID}.json` 存放官方素材（封面 / Hero / 透明 Logo / 评分 / 多段图文简介 / 截图）。
@@ -355,6 +380,7 @@ go build -o ps5-manager ./cmd/server
 | `PKG_DIR` | `games` | 游戏文件扫描根目录 |
 | `EXTERNAL_IP` | 自动探测 | PS5 下载 PKG 时使用的本机局域网 IP |
 | `WATCH_INTERVAL` | `5s` | 目录实时监测间隔，设为 `0` 关闭 |
+| `DISCOVERY_PORT` | `48620` | UDP 自动发现端口（Overdrive 靠它找到本机），设为 `0` 关闭 |
 
 **元数据刮削**
 
@@ -472,6 +498,7 @@ internal/
 ├── sw/                Switch NSP / XCI 解析
 ├── cover/             封面文件管理
 ├── discovery/         PS5 局域网发现
+├── beacon/            UDP 自动发现应答（供 Overdrive 找到本机）
 ├── installer/         向 PS5 推送安装任务
 ├── watcher/           目录实时监测
 └── server/            HTTP 路由、处理器与内嵌前端（web.go / assets/）

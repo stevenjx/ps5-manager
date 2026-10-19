@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -61,10 +62,12 @@ func (h *ServerHandler) registerOverdriveRoutes(mux *http.ServeMux) {
 // handleOverdrivePing 秒级探活：不查库、不读盘，只回服务身份与时间。
 func (*ServerHandler) handleOverdrivePing(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	hostName, _ := os.Hostname()
 	writeTVJSON(w, map[string]any{
 		"ok":       true,
 		"service":  overdriveServiceName,
 		"version":  "1",
+		"name":     hostName,
 		"time":     time.Now().Format(time.RFC3339),
 		"elapsed":  time.Since(start).String(),
 		"platform": []string{"PS5", "PS4"},
