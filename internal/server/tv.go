@@ -595,7 +595,18 @@ func (h *ServerHandler) handleTVFetchHeroes(w http.ResponseWriter, r *http.Reque
 		writeTVJSONStatus(w, http.StatusConflict, map[string]any{"error": "already_running"})
 		return
 	}
-	heroJob = heroJobState{running: true}
+	// 逐字段重置，绝不能写成 heroJob = heroJobState{...}：
+	// 那会把结构体里的 sync.Mutex 一起换成新的零值锁，紧接着的 Unlock
+	// 就去解一把没锁过的锁，运行时会直接 fatal error:
+	// sync: unlock of unlocked mutex（整个进程崩溃，不是普通 panic）。
+	heroJob.running = true
+	heroJob.total = 0
+	heroJob.done = 0
+	heroJob.matched = 0
+	heroJob.failed = 0
+	heroJob.skipped = 0
+	heroJob.current = ""
+	heroJob.errMsg = ""
 	heroJob.mu.Unlock()
 
 	go h.runHeroJob(req.Force)
