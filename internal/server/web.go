@@ -1504,9 +1504,6 @@ const indexHTML = `<!DOCTYPE html>
     setViewMode(viewMode);
     loadGames();
     scanDevices();
-    // 深链：?game=<id> 直接打开该游戏的详情弹窗（便于分享与截图）
-    const urlGame = parseInt(qs.get('game') || '', 10);
-    if (urlGame > 0) setTimeout(() => openGameDetail(urlGame), 400);
     setInterval(updateProgress, 1000);
     setInterval(() => {
       const searchVal = document.getElementById('searchInput').value;
