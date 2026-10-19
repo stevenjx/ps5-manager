@@ -21,8 +21,6 @@ type Store struct {
 func NewStore(dir string) *Store { return &Store{dir: dir} }
 
 // Dir 返回封面存放目录
-func (s *Store) Dir() string { return s.dir }
-
 // Sub 返回同一封面根目录下的子目录 store。
 //
 // 用于把「不同用途」的图片分开存放，避免互相覆盖：

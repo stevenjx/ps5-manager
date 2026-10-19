@@ -86,8 +86,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   background: transparent;
   transition: opacity 0.3s var(--ease), transform 0.3s var(--ease);
 }
-.topbar.is-hidden { opacity: 0; transform: translateY(-1rem); pointer-events: none; }
-
 .nav-cluster { display: flex; align-items: center; gap: 0.75rem; flex: 1; min-width: 0; }
 .nav-cluster-right { justify-content: flex-end; gap: 0.75rem; }
 
@@ -506,7 +504,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 @media (max-width: 1500px) { .grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (max-width: 1200px) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
-.filterbar { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
 .chip {
   display: inline-flex; align-items: center; gap: 0.45rem;
   padding: 0.5rem 1rem; border-radius: 999px;
@@ -699,19 +696,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   border: 0.0625rem solid rgba(255,255,255,.12);
   animation: toastIn 0.28s var(--ease-out);
 }
-.toast.is-ok { border-color: rgba(110, 231, 183, 0.45); }
-.toast.is-err { border-color: rgba(255, 107, 107, 0.5); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(0.75rem); } to { opacity: 1; transform: none; } }
 
 /* ---------- 手柄提示 ---------- */
-.pad-tip {
-  position: fixed; left: 50%; bottom: 5.5rem; transform: translateX(-50%);
-  font-size: 0.85rem; color: var(--muted);
-  padding: 0.5rem 1.1rem; border-radius: 999px;
-  background: rgba(20, 20, 24, 0.85);
-  transition: opacity 0.4s;
-  z-index: 7;
-}
 .pad-tip.is-hidden { opacity: 0; pointer-events: none; }
 
 /* ---------- 抽屉（筛选） ---------- */
@@ -735,9 +722,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .drawer-group > span { font-size: 0.75rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 
 /* 骨架屏 */
-.skeleton { background: linear-gradient(90deg, #17171a 25%, #212127 50%, #17171a 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; border-radius: var(--r-md); }
-@keyframes shimmer { to { background-position: -200% 0; } }
-
 /* 无 16:9 横版素材时：竖版封面模糊填充，避免硬裁 */
 .backdrop-img.is-cover {
   filter: blur(3.2rem) saturate(1.15) brightness(0.42);
@@ -762,8 +746,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .spotlight-art.is-cover { filter: blur(2.2rem) brightness(0.58); }
 
 /* 评分徽标：白底黑字，远距离可读 */
-.spotlight-meta .badge { background: var(--fg); color: #000; font-size: 0.72rem; padding: 0.12rem 0.4rem; }
-
 /* 焦点态强化：纯白描边 + 外发光，远距离可辨（Overdrive 的 focus 观感） */
 .card.is-focused .card-tile {
   box-shadow:
@@ -778,26 +760,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .btn.is-focused { box-shadow: 0 0 0 0.16rem #ffffff, 0 0 2.2rem rgba(255,255,255,.45); }
 
 /* 详情页截图条 */
-.shots {
-  display: flex; gap: 1rem; overflow-x: auto; padding-bottom: 0.75rem;
-  scrollbar-width: none;
-}
 .shots::-webkit-scrollbar { height: 0; }
-.shot {
-  height: 12.5rem; border-radius: 0.6rem; flex: 0 0 auto;
-  object-fit: cover; background: var(--surface);
-  border: 0.0625rem solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 0.75rem 1.75rem rgba(0, 0, 0, 0.5);
-}
-
 /* 顶部「管理界面」入口 */
-.manage-link {
-  font-size: 0.8rem; color: var(--muted); text-decoration: none;
-  padding: 0.35rem 0.8rem; border-radius: 999px;
-  border: 0.0625rem solid rgba(255, 255, 255, 0.12);
-  margin-right: 1rem;
-  transition: color 0.2s, border-color 0.2s;
-}
 .manage-link:hover { color: var(--fg); border-color: rgba(255, 255, 255, 0.4); }
 
 /* 聚焦卡片滚动到视口时，预留标题与提示条的空间，避免贴边遮挡 */

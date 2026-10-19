@@ -124,14 +124,6 @@ h1, h2, h3, h4, p { margin: 0; }
 }
 
 /* 兼容旧类名（若仍有引用） */
-.search-area {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  min-width: 0;
-}
-
 .search-input {
   /* 关键：给搜索框设置可伸缩基准与最小宽度，避免被同行其它控件挤成一条线 */
   flex: 1 1 260px;
@@ -281,15 +273,6 @@ h1, h2, h3, h4, p { margin: 0; }
   border: 0;
 }
 .btn-danger:hover { background: #dc2626; color: #fff; }
-
-.btn-block {
-  display: block;
-  width: 100%;
-  padding: 10px 16px;
-  font-size: 12px;
-  border-radius: var(--r-full);
-  text-align: center;
-}
 
 .btn-download {
   display: block;
@@ -716,16 +699,6 @@ h1, h2, h3, h4, p { margin: 0; }
   padding-right: 4px;
 }
 
-.modal-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-soft);
-  font-size: 12px;
-  color: var(--text-mute);
-}
 .modal-footer .actions { display: flex; gap: 8px; }
 
 .modal-section { margin-bottom: 16px; }
@@ -1241,11 +1214,6 @@ h1, h2, h3, h4, p { margin: 0; }
 .meta-nokey b { color: #6ee7b7; }
 .meta-nokey .nokey-icon { flex-shrink: 0; font-size: 14px; line-height: 1.4; }
 
-.meta-src-group { margin-bottom: 8px; }
-.meta-src-group-title {
-  font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
-  color: var(--text-faint); margin-bottom: 6px;
-}
 .meta-src-line .src-tag {
   margin-left: auto; font-size: 10px; padding: 1px 7px; border-radius: var(--r-full);
   border: 1px solid var(--border-soft); color: var(--text-faint);

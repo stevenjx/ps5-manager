@@ -23,7 +23,7 @@ const indexHTML = `<!DOCTYPE html>
   <meta name="theme-color" content="#07090e">
   <title>Games Manager</title>
   <!-- 自托管样式，完全摆脱 cdn.tailwindcss.com -->
-  <link rel="stylesheet" href="/static/style.css?v=18">
+  <link rel="stylesheet" href="/static/style.css?v=19">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230070d1'/%3E%3Ctext x='50' y='66' text-anchor='middle' font-size='52' font-weight='900' fill='white' font-family='sans-serif'%3EP%3C/text%3E%3C/svg%3E">
 </head>
 <body onclick="closeContextMenu()">
@@ -39,7 +39,7 @@ const indexHTML = `<!DOCTYPE html>
           <select id="discoveredSelect" onchange="applySelectedHost(this.value)" class="device-select">
             <option value="">在线设备 (0)</option>
           </select>
-          <button onclick="scanDevices()" id="scanDeviceBtn" title="重新扫描 PS5" class="icon-btn">
+          <button onclick="scanDevices()" title="重新扫描 PS5" class="icon-btn">
             <svg id="scanIcon" viewBox="0 0 24 24">
               <path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>
             </svg>
@@ -57,7 +57,7 @@ const indexHTML = `<!DOCTYPE html>
         <button onclick="setFilter('SWITCH')" id="filter-SWITCH" class="filter-tab">Switch</button>
       </div>
 
-      <div class="filter-tabs" id="viewToggle" title="切换卡片显示样式">
+      <div class="filter-tabs" title="切换卡片显示样式">
         <button onclick="setViewMode('cover')" id="view-cover" class="filter-tab active">封面</button>
         <button onclick="setViewMode('icon')" id="view-icon" class="filter-tab">图标</button>
       </div>
@@ -111,7 +111,7 @@ const indexHTML = `<!DOCTYPE html>
       <div class="detail-body">
         <!-- 画廊：大图轮播 + 圆点，点击进入全屏（对齐 PlayStation 官网） -->
         <div id="detailMediaWrap" class="dg-wrap" style="display:none">
-          <div class="dg-stage" id="dgStage" onclick="dgOpen()">
+          <div class="dg-stage" onclick="dgOpen()">
             <img id="dgMain" class="dg-main" alt="">
             <button class="dg-nav is-prev" onclick="event.stopPropagation();dgStep(-1)" aria-label="上一张">‹</button>
             <button class="dg-nav is-next" onclick="event.stopPropagation();dgStep(1)" aria-label="下一张">›</button>
@@ -355,15 +355,9 @@ const indexHTML = `<!DOCTYPE html>
     let viewMode = localStorage.getItem('ps5_view_mode') || 'cover';
     let installPollTimer = null;
 
-    // Switch 现在同时具备「封面」与「图标」两种素材（见 serveGameImage），
-    // 因此不再强制使用图标样式，跟随用户选择。
-    function effectiveViewMode() {
-      return viewMode;
-    }
-
     // 同步网格样式类 + 按钮高亮 + 切换器显隐
     function applyViewClasses() {
-      const eff = effectiveViewMode();
+      const eff = viewMode;
       const grid = document.getElementById('grid');
       grid.classList.toggle('mode-cover', eff === 'cover');
       grid.classList.toggle('mode-icon', eff === 'icon');
@@ -380,7 +374,7 @@ const indexHTML = `<!DOCTYPE html>
         const title = card ? (card.dataset.title || 'GAME') : 'GAME';
         const platform = card ? (card.dataset.platform || 'PS5') : 'PS5';
         t.onerror = null;
-        t.src = getFallbackSvg(title, platform, effectiveViewMode());
+        t.src = getFallbackSvg(title, platform, viewMode);
       }
     }, true);
 
@@ -642,7 +636,7 @@ const indexHTML = `<!DOCTYPE html>
     /* ============== 渲染 ============== */
     function render() {
       const grid = document.getElementById('grid');
-      const mode = effectiveViewMode();
+      const mode = viewMode;
       grid.classList.toggle('mode-cover', mode === 'cover');
       grid.classList.toggle('mode-icon', mode === 'icon');
       grid.innerHTML = '';

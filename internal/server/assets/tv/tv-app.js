@@ -451,15 +451,6 @@ function showSpotlight(id) {
   setBackdrop(g.backdrop_url, !g.has_backdrop);
 }
 
-function metaLine(g) {
-  const parts = [];
-  if (g.rating) parts.push(`<span class="badge is-score">${g.rating}</span>`);
-  if (g.year) parts.push(String(g.year));
-  if (g.category) parts.push(esc(g.category));
-  parts.push(formatSize(g.size_bytes));
-  return parts.join(" · ");
-}
-
 // 卡片：对齐 Overdrive GameCard 的 detailed 模式（类型 / 标题 / 评分 + 容量）
 function cardHTML(g, scope) {
   const fav = state.favorites.has(g.id);
