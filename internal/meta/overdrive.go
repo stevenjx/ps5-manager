@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"ps5-manager/internal/store"
@@ -67,6 +70,17 @@ func LookupOverdriveGame(configDir, titleID string) (*store.Meta, bool) {
 
 	var item OverdriveGameJSON
 	if err := json.Unmarshal(data, &item); err != nil {
+		return nil, false
+	}
+	return metaFromOverdriveJSON(&item)
+}
+
+// metaFromOverdriveJSON 把一份离线 JSON 转成 store.Meta。
+//
+// 单独抽出来是为了让「按 TitleID 读取」与「按名称跨区匹配」共用同一套字段映射，
+// 两条路径的简介 / 截图语义必须完全一致。
+func metaFromOverdriveJSON(item *OverdriveGameJSON) (*store.Meta, bool) {
+	if item == nil {
 		return nil, false
 	}
 
@@ -209,12 +223,22 @@ func overdriveAsResult(configDir, titleID string) *Result {
 	return r
 }
 
-// ---------- 名称回退索引 ----------
+// ---------- 跨区匹配索引 ----------
 //
 // 同一个游戏在不同区（港版 / 欧美版）的 TitleID 并不相同，例如
 // 《Assassin's Creed Shadows》在离线库里是 PPSA20397，用户手上的港版是 PPSA26397。
 // 只按 TitleID 精确匹配会让这类记录全部落空，因此额外维护一份
 // 「规范化游戏名 → 条目」的索引作为回退。
+//
+// 匹配顺序（与 Overdrive 客户端的 app/nas/pages.js 保持一致）：
+//
+//  1. TitleID 精确命中（同区版本）
+//  2. 规范化标题 + 平台
+//  3. 去掉版本后缀（Deluxe / Ultimate / 豪华版…）的标题 + 平台
+//  4. 任意平台同名（仅当索引里唯一）
+//
+// 平台这一层不能省：PS4 与 PS5 是两个不同的包，介绍可以共享，
+// 但把某款 PS4 独占作品的简介套到同名的 PS5 作品上并不合适。
 
 // odEntry 索引中的一条候选。
 type odEntry struct {
@@ -222,9 +246,17 @@ type odEntry struct {
 	Platform string // 已转小写：ps5 / ps4
 }
 
-// odNameIndex 懒加载的名称索引（只读，可并发访问）。
+// odNameIndex 懒加载的离线介绍索引（只读，可并发访问）。
+//
+// 把 1950 份 JSON 的「标题 → TitleID」与解析结果都放进内存：
+// 清单接口每款游戏都要查一次，靠文件系统逐个打开在 NAS 上太慢。
 type odNameIndex struct {
+	byID   map[string]*OverdriveGameJSON
 	byName map[string][]odEntry
+	byCore map[string][]odEntry
+	// dirMod 索引建立时配置目录的 mtime，用于发现「用户新增了 JSON」。
+	dirMod  time.Time
+	checked int64 // 上次 stat 的时间（Unix 秒）
 }
 
 var (
@@ -232,49 +264,195 @@ var (
 	odIndexMu sync.Mutex
 )
 
-// loadOverdriveIndex 建立（或复用）某配置目录下的名称索引。
+// indexCheckInterval 目录变化检查间隔：清单每次请求都会查索引，
+// 不必每次都 stat；10 秒足够快地反映用户手工放入的新文件。
+const indexCheckInterval = 10
+
+// loadOverdriveIndex 建立（或复用）某配置目录下的索引。
 func loadOverdriveIndex(configDir string) *odNameIndex {
 	odIndexMu.Lock()
 	defer odIndexMu.Unlock()
-	if idx, ok := odIndexes[configDir]; ok {
+	if idx, ok := odIndexes[configDir]; ok && !idx.stale(configDir) {
 		return idx
 	}
-
-	idx := &odNameIndex{byName: make(map[string][]odEntry, 2048)}
-	entries, err := os.ReadDir(filepath.Join(configDir, OverdriveGamesSubdir))
-	if err == nil {
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
-				continue
-			}
-			titleID := strings.ToUpper(strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())))
-			data, rerr := os.ReadFile(filepath.Join(configDir, OverdriveGamesSubdir, e.Name()))
-			if rerr != nil {
-				continue
-			}
-			var item OverdriveGameJSON
-			if json.Unmarshal(data, &item) != nil {
-				continue
-			}
-			key := normalizeGameName(item.Title)
-			if key == "" {
-				continue
-			}
-			idx.byName[key] = append(idx.byName[key], odEntry{
-				TitleID:  titleID,
-				Platform: strings.ToLower(strings.TrimSpace(item.Platform)),
-			})
-		}
-	}
+	idx := buildOverdriveIndex(configDir)
 	odIndexes[configDir] = idx
 	return idx
 }
 
+// WarmOverdriveGames 预热离线介绍索引。
+//
+// 1950 份 JSON 首次解析约 200ms；放在服务启动时做，第一次清单请求就不用等读盘。
+func WarmOverdriveGames(configDir string) {
+	if strings.TrimSpace(configDir) == "" {
+		return
+	}
+	loadOverdriveIndex(configDir)
+}
+
+// ReloadOverdriveGames 丢弃缓存，下一次查询重新扫描目录。
+func ReloadOverdriveGames(configDir string) {
+	odIndexMu.Lock()
+	delete(odIndexes, configDir)
+	odIndexMu.Unlock()
+}
+
+// stale 判断目录是否在索引建立后被改动（节流到每 10 秒一次）。
+func (idx *odNameIndex) stale(configDir string) bool {
+	now := time.Now().Unix()
+	if now-idx.checked < indexCheckInterval {
+		return false
+	}
+	idx.checked = now
+	fi, err := os.Stat(filepath.Join(configDir, OverdriveGamesSubdir))
+	if err != nil {
+		return false
+	}
+	return !fi.ModTime().Equal(idx.dirMod)
+}
+
+func buildOverdriveIndex(configDir string) *odNameIndex {
+	dir := filepath.Join(configDir, OverdriveGamesSubdir)
+	idx := &odNameIndex{
+		byID:    make(map[string]*OverdriveGameJSON, 2048),
+		byName:  make(map[string][]odEntry, 2048),
+		byCore:  make(map[string][]odEntry, 2048),
+		checked: time.Now().Unix(),
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return idx
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
+			continue
+		}
+		titleID := strings.ToUpper(strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())))
+		data, rerr := os.ReadFile(filepath.Join(dir, e.Name()))
+		if rerr != nil {
+			continue
+		}
+		item := &OverdriveGameJSON{}
+		if json.Unmarshal(data, item) != nil {
+			continue
+		}
+		item.Title = strings.TrimSpace(item.Title)
+		if item.ID == "" {
+			item.ID = titleID
+		}
+		idx.byID[titleID] = item
+
+		key := normalizeGameName(item.Title)
+		if key == "" {
+			continue
+		}
+		entry := odEntry{TitleID: titleID, Platform: strings.ToLower(strings.TrimSpace(item.Platform))}
+		idx.byName[key] = append(idx.byName[key], entry)
+		// 核心标题表里也放一份「不带后缀」的标准条目：
+		// 用户文件名带 Ultimate / 豪华版 时，靠它落回标准版。
+		if core := coreGameName(key); core != "" {
+			idx.byCore[core] = append(idx.byCore[core], entry)
+		}
+	}
+
+	// 同一标题可能有多个区域版本：排序让结果稳定，避免同一次请求里挑来挑去。
+	sortEntries := func(m map[string][]odEntry) {
+		for key := range m {
+			list := m[key]
+			sort.Slice(list, func(i, j int) bool { return list[i].TitleID < list[j].TitleID })
+		}
+	}
+	sortEntries(idx.byName)
+	sortEntries(idx.byCore)
+
+	if fi, err := os.Stat(dir); err == nil {
+		idx.dirMod = fi.ModTime()
+	}
+	return idx
+}
+
+// pick 在候选里挑一个平台相符的条目（platform 为空表示不限）。
+func (idx *odNameIndex) pick(cands []odEntry, platform string) *OverdriveGameJSON {
+	for _, c := range cands {
+		if platform != "" && c.Platform != "" && c.Platform != platform {
+			continue
+		}
+		if item, ok := idx.byID[c.TitleID]; ok {
+			return item
+		}
+	}
+	return nil
+}
+
+// only 仅当候选全局唯一时返回——跨平台兜底必须唯一，否则宁可不用。
+func (idx *odNameIndex) only(cands []odEntry) *OverdriveGameJSON {
+	if len(cands) != 1 {
+		return nil
+	}
+	return idx.byID[cands[0].TitleID]
+}
+
+// OverdriveGameFor 按 TitleID → 标题 + 平台 → 核心标题 + 平台 → 任意平台唯一
+// 的顺序，找出某款游戏对应的离线介绍条目。
+func OverdriveGameFor(configDir, titleID, name, platform string) (*OverdriveGameJSON, bool) {
+	if configDir == "" {
+		return nil, false
+	}
+	idx := loadOverdriveIndex(configDir)
+
+	if id := normalizePSNTitleID(titleID); id != "" {
+		if item, ok := idx.byID[id]; ok {
+			return item, true
+		}
+	}
+
+	key := normalizeGameName(name)
+	if key == "" {
+		return nil, false
+	}
+	core := coreGameName(key)
+	want := strings.ToLower(strings.TrimSpace(platform))
+
+	if item := idx.pick(idx.byName[key], want); item != nil {
+		return item, true
+	}
+	if core != "" && core != key {
+		if item := idx.pick(idx.byCore[core], want); item != nil {
+			return item, true
+		}
+	}
+	if item := idx.only(idx.byName[key]); item != nil {
+		return item, true
+	}
+	if core != "" && core != key {
+		if item := idx.only(idx.byCore[core]); item != nil {
+			return item, true
+		}
+	}
+	return nil, false
+}
+
+// LookupOverdriveGameFor 跨区匹配版本的元数据查询，供 Overdrive 接口直接使用。
+func LookupOverdriveGameFor(configDir, titleID, name, platform string) (*store.Meta, bool) {
+	item, ok := OverdriveGameFor(configDir, titleID, name, platform)
+	if !ok {
+		return nil, false
+	}
+	return metaFromOverdriveJSON(item)
+}
+
+// odRegionNoise 文件名 / 目录名里常见的区域标签与 TitleID 括号。
+var odRegionNoise = regexp.MustCompile(`(?i)\[\s*(?:[a-z]{4}\d{5}|usa|eur|jpn|asia|hk|kor|chn)\s*\]|\(\s*(?:usa|europe|eu|japan|jp|asia|hong kong|korea|china|world|global|region free)\s*\)`)
+
 // normalizeGameName 把游戏名压成便于比较的形式。
 //
-// 去掉商标符号、标点与多余空白，并统一大小写：
-// "Assassin's Creed® Shadows" 与 "Assassins Creed Shadows" 会得到同一个 key。
+// 去掉商标符号、区域标签、标点与多余空白，并统一大小写：
+// "Assassin's Creed® Shadows" 与 "Assassins Creed Shadows" 会得到同一个 key；
+// "Red Dead Redemption 2 (USA) [CUSA03041]" 也会收敛成 "red dead redemption 2"。
 func normalizeGameName(name string) string {
+	name = odRegionNoise.ReplaceAllString(name, " ")
+
 	var b strings.Builder
 	b.Grow(len(name))
 	lastSpace := true // 避免开头空格
@@ -300,31 +478,67 @@ func normalizeGameName(name string) string {
 	return strings.TrimSpace(b.String())
 }
 
+// odEditionSuffixes 版本后缀。用户手上的文件名常带 "Ultimate Edition" / "豪华版"，
+// 而离线库里的条目往往是不带后缀的标准版，去掉后才能对上。
+//
+// 只处理明确的「版本」词：Remastered / Remake 不改，它们是不同作品。
+var odEditionSuffixes = []string{
+	"digital deluxe edition",
+	"ultimate edition",
+	"deluxe edition",
+	"gold edition",
+	"standard edition",
+	"complete edition",
+	"definitive edition",
+	"special edition",
+	"collector s edition",
+	"collectors edition",
+	"game of the year edition",
+	"goty edition",
+	"enhanced edition",
+	"premium edition",
+	"launch edition",
+	"day one edition",
+	"数字豪华版",
+	"终极豪华版",
+	"豪华版",
+	"终极版",
+	"黄金版",
+	"标准版",
+	"完全版",
+	"年度版",
+	"典藏版",
+	"珍藏版",
+}
+
+// coreGameName 去掉标题末尾的版本后缀与平台标签，得到「基础标题」。
+func coreGameName(key string) string {
+	key = strings.TrimSpace(key)
+	for changed := true; changed; {
+		changed = false
+		for _, suffix := range odEditionSuffixes {
+			if strings.HasSuffix(key, " "+suffix) {
+				key = strings.TrimSpace(strings.TrimSuffix(key, " "+suffix))
+				changed = true
+			} else if key == suffix {
+				key = ""
+				changed = true
+			}
+		}
+	}
+	for _, tag := range []string{" ps5", " ps4", " ps3"} {
+		key = strings.TrimSpace(strings.TrimSuffix(key, tag))
+	}
+	return key
+}
+
 // LookupOverdriveGameByName 在 TitleID 未命中时按游戏名回退查找。
 //
 // platform 用于消歧（ps4 / ps5 / 大小写不敏感），为空表示不限。
-// 只有规范化后完全同名才算命中——不做模糊匹配，避免把不同作品串到一起。
+// 名称匹配走 OverdriveGameFor 的完整顺序，因此带区域标签 / 版本后缀的
+// 文件名也能落到同一份介绍上。
 func LookupOverdriveGameByName(configDir, name, platform string) (*store.Meta, bool) {
-	key := normalizeGameName(name)
-	if key == "" || configDir == "" {
-		return nil, false
-	}
-	idx := loadOverdriveIndex(configDir)
-	cands := idx.byName[key]
-	if len(cands) == 0 {
-		return nil, false
-	}
-
-	want := strings.ToLower(strings.TrimSpace(platform))
-	for _, c := range cands {
-		if want != "" && c.Platform != "" && c.Platform != want {
-			continue
-		}
-		if m, ok := LookupOverdriveGame(configDir, c.TitleID); ok {
-			return m, true
-		}
-	}
-	return nil, false
+	return LookupOverdriveGameFor(configDir, "", name, platform)
 }
 
 // overdriveAsResultByName 名称回退版本的 Result 转换。

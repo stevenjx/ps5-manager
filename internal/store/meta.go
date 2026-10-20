@@ -162,6 +162,12 @@ func decodeStringList(raw string) []string {
 	return out
 }
 
+// metaChunk 单次 IN 查询的 ID 数。
+//
+// SQLite 的变量上限在旧版本里是 999；上千款游戏的清单必须分批，
+// 否则整条查询会失败，界面就只剩没有简介的卡片。
+const metaChunk = 400
+
 // GetMetaForIDs 批量读取元数据（仅返回存在的记录）
 func (s *Store) GetMetaForIDs(ids []int64) (map[int64]*Meta, error) {
 	out := map[int64]*Meta{}
@@ -169,6 +175,19 @@ func (s *Store) GetMetaForIDs(ids []int64) (map[int64]*Meta, error) {
 		return out, nil
 	}
 
+	for start := 0; start < len(ids); start += metaChunk {
+		end := start + metaChunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		if err := s.getMetaChunk(ids[start:end], out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) getMetaChunk(ids []int64, out map[int64]*Meta) error {
 	placeholders := make([]string, len(ids))
 	args := make([]any, len(ids))
 	for i, id := range ids {
@@ -181,7 +200,7 @@ func (s *Store) GetMetaForIDs(ids []int64) (map[int64]*Meta, error) {
 
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 
@@ -192,11 +211,11 @@ func (s *Store) GetMetaForIDs(ids []int64) (map[int64]*Meta, error) {
 			return rows.Scan(all...)
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		out[id] = m
 	}
-	return out, rows.Err()
+	return rows.Err()
 }
 
 // GetMeta 读取单条记录的元数据

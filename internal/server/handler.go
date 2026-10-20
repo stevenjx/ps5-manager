@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ps5-manager/internal/cover"
@@ -34,6 +35,8 @@ type Config struct {
 	GamesDir   string
 	ConfigDir  string
 	SubnetCIDR string
+	// Name 对外展示的服务名（Overdrive 的服务器列表用它），留空取 hostname。
+	Name string
 }
 
 type ServerHandler struct {
@@ -44,6 +47,8 @@ type ServerHandler struct {
 	installer  *installer.Client
 	covers     *cover.Store
 	meta       *meta.Pipeline
+	// odGames 最近一次 Overdrive manifest 的游戏数，供 ping 秒回（探活不查库）。
+	odGames atomic.Int64
 }
 
 func NewServerHandler(cfg Config, st *store.Store, sc *scanner.Scanner, disc *discovery.Discoverer, inst *installer.Client) *ServerHandler {

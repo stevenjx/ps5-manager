@@ -23,18 +23,21 @@ import (
 const (
 	// DefaultPort Overdrive 约定的发现端口，可用环境变量 DISCOVERY_PORT 覆盖。
 	DefaultPort = 48620
-	// ProbePrefix Overdrive 发出的探测内容；只要报文里含 "ps5-manager" 就应答。
-	ProbePrefix = "OVERDRIVE/1 DISCOVER ps5-manager"
+	// ProbePrefix Overdrive 发出的探测内容；只要报文里含 "ps5-manager" 或 "overdrive" 就应答。
+	ProbePrefix = "OVERDRIVE/2 DISCOVER ps5-manager"
 	// ManifestPath 清单接口，随应答一起下发，客户端不必写死。
 	ManifestPath = "/api/overdrive/manifest"
+	// APIVersion 与 internal/server/overdrive.go 的 overdriveAPIVersion 保持一致。
+	APIVersion = 2
 	// serviceName 应答里的服务标识，客户端据此判断是不是同类服务。
 	serviceName = "ps5-manager"
 )
 
-// Reply 应答体。字段名与 Overdrive 端 app/ps5manager/discovery.js 的解析一一对应。
+// Reply 应答体。字段名与 Overdrive 端 app/nas/discovery.js 的解析一一对应。
 type Reply struct {
 	Service      string   `json:"service"`
 	Version      int      `json:"version"`
+	API          int      `json:"api"`
 	Name         string   `json:"name"`
 	HTTPPort     int      `json:"http_port"`
 	ManifestPath string   `json:"manifest_path"`
@@ -68,7 +71,8 @@ func New(port, httpPort int, name string) (*Server, error) {
 
 	body, err := json.Marshal(Reply{
 		Service:      serviceName,
-		Version:      1,
+		Version:      APIVersion,
+		API:          APIVersion,
 		Name:         name,
 		HTTPPort:     httpPort,
 		ManifestPath: ManifestPath,
@@ -140,8 +144,10 @@ func (s *Server) Serve(ctx context.Context) error {
 
 // matches 判断一条探测是否在找本服务。
 //
-// 宽松匹配（报文里出现 ps5-manager 即可）：既能对接 Overdrive 的固定探测串，
-// 也方便用 nc / 手机调试工具手写任意内容测试。
+// 宽松匹配：报文里出现 ps5-manager 或 overdrive 即可应答。
+// 前者兼容 Overdrive 的固定探测串，后者让 "OVERDRIVE/2 DISCOVER" 这类
+// 不带服务名的探测也能找到本机；同时方便用 nc / 手机调试工具手写内容测试。
 func matches(packet []byte) bool {
-	return strings.Contains(strings.ToLower(string(packet)), serviceName)
+	text := strings.ToLower(string(packet))
+	return strings.Contains(text, serviceName) || strings.Contains(text, "overdrive")
 }

@@ -1,0 +1,46 @@
+name: release
+
+# 打 tag（v1.2.3）时编译 Linux 二进制并挂到 Release 上。
+# 镜像由 docker.yml 负责，这里只解决「不想跑 Docker」的 NAS。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要发布的 tag（已存在则覆盖文件）
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: Build linux/amd64
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+
+      # CGO 是必须的（mattn/go-sqlite3）：ubuntu 自带 gcc，直接本机编译最稳。
+      - name: Build
+        run: |
+          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -ldflags "-s -w" -o dist/ps5-manager-linux-amd64 ./cmd/server
+          sha256sum dist/ps5-manager-linux-amd64 > dist/ps5-manager-linux-amd64.sha256
+          ls -lh dist
+
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "$tag" --notes "ps5-manager $tag" --target "$GITHUB_SHA"
+          fi
+          gh release upload "$tag" dist/ps5-manager-linux-amd64 dist/ps5-manager-linux-amd64.sha256 --clobber
+          gh release view "$tag" --json tagName,assets --jq '"\(.tagName): " + ([.assets[].name] | join(", "))'

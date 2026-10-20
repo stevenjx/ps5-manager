@@ -619,6 +619,34 @@ func (s *Store) ListFilePaths() ([]Package, error) {
 	return list, rows.Err()
 }
 
+// ListPackageRows 返回聚合「一个 TitleID 到底有哪些包」所需的最小字段集。
+//
+// 与 ListFilePaths 的区别：这里额外带 file_size / platform / version，
+// 让 Overdrive 的 manifest 能在一次查询里算出总容量、补丁与 DLC 标记，
+// 不必为每款游戏再查一次库（避免 N+1）。
+func (s *Store) ListPackageRows() ([]Package, error) {
+	rows, err := s.db.Query(`
+		SELECT id, coalesce(title_id,''), coalesce(category,'game'),
+		       coalesce(platform,''), coalesce(version,''), file_path, coalesce(file_size,0)
+		FROM packages
+		ORDER BY id ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var list []Package
+	for rows.Next() {
+		var p Package
+		if err := rows.Scan(&p.ID, &p.TitleID, &p.Category, &p.Platform, &p.Version, &p.FilePath, &p.FileSize); err != nil {
+			return nil, err
+		}
+		list = append(list, p)
+	}
+	return list, rows.Err()
+}
+
 func (s *Store) SetCoverStatus(id int64, hasCover bool) error {
 	val := 0
 	if hasCover {

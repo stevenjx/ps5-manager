@@ -335,23 +335,36 @@ func (h *ServerHandler) handleGameArt(w http.ResponseWriter, r *http.Request, ga
 		return
 	}
 
+	if !h.serveRemoteArt(w, r, rawURL) {
+		http.NotFound(w, r)
+	}
+}
+
+// serveRemoteArt 取回一张远端素材并直接输出（内容寻址缓存，同一 URL 只下载一次）。
+//
+// 成功返回 true；失败（空地址 / 没有刮削流水线 / 下载失败）返回 false，
+// 由调用方决定是 404 还是换下一个候选地址。
+func (h *ServerHandler) serveRemoteArt(w http.ResponseWriter, r *http.Request, rawURL string) bool {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return false
+	}
+
 	// 本地 file:// 素材（来自 gamelist.xml）直接落盘服务
 	if strings.HasPrefix(rawURL, "file://") {
 		serveLocalFile(w, r, strings.TrimPrefix(rawURL, "file://"))
-		return
+		return true
 	}
 
-	// 内容寻址缓存：同一 URL 只下载一次
 	sum := sha1.Sum([]byte(rawURL))
 	cachePath := filepath.Join(h.cfg.CoverDir, "art", hex.EncodeToString(sum[:])[:20]+".img")
 	if fi, statErr := os.Stat(cachePath); statErr == nil && fi.Size() > 0 {
 		serveLocalFile(w, r, cachePath)
-		return
+		return true
 	}
 
 	if h.meta == nil {
-		http.NotFound(w, r)
-		return
+		return false
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
@@ -359,8 +372,7 @@ func (h *ServerHandler) handleGameArt(w http.ResponseWriter, r *http.Request, ga
 
 	data, ferr := meta.FetchImage(ctx, h.meta.Config(), rawURL)
 	if ferr != nil || len(data) == 0 {
-		http.NotFound(w, r)
-		return
+		return false
 	}
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err == nil {
 		if werr := os.WriteFile(cachePath, data, 0o644); werr != nil {
@@ -368,6 +380,7 @@ func (h *ServerHandler) handleGameArt(w http.ResponseWriter, r *http.Request, ga
 		}
 	}
 	writeImage(w, data, http.DetectContentType(data))
+	return true
 }
 
 // handleGameArtDownload 直接把远端素材原样下载（供「导出素材」使用）

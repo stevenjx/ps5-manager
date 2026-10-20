@@ -18,6 +18,7 @@ import (
 	"ps5-manager/internal/cover"
 	"ps5-manager/internal/discovery"
 	"ps5-manager/internal/installer"
+	"ps5-manager/internal/meta"
 	"ps5-manager/internal/scanner"
 	"ps5-manager/internal/server"
 	"ps5-manager/internal/store"
@@ -63,9 +64,18 @@ func main() {
 		GamesDir:   *gamesDir,
 		ConfigDir:  defaultConfigDir,
 		SubnetCIDR: *subnet,
+		Name:       serverName(),
 	}
 
 	handler := server.NewServerHandler(cfg, st, sc, disc, inst)
+
+	// 预热 Overdrive 的离线介绍索引（config/overdrive_games）：不阻塞启动，
+	// 但第一次清单请求通常已经就绪。
+	go func() {
+		started := time.Now()
+		meta.WarmOverdriveGames(defaultConfigDir)
+		log.Printf("[Overdrive] 离线介绍索引就绪（%s）", time.Since(started).Round(time.Millisecond))
+	}()
 
 	// 2.2 元数据刮削流水线
 	//     优先级：环境变量 > settings 表 > 默认值；
@@ -136,7 +146,7 @@ func main() {
 	// 4.5 局域网自动发现：Overdrive 靠这条 UDP 应答找到本机，无需手动填 IP。
 	//     端口被占用只告警不退出——自动发现是增强项，不能拖垮整个服务。
 	if dp := discoveryPort(); dp > 0 {
-		hostName, _ := os.Hostname()
+		hostName := serverName()
 		bc, err := beacon.New(dp, *port, hostName)
 		if err != nil {
 			log.Printf("[Beacon] UDP 自动发现未启动: %v", err)
@@ -170,6 +180,20 @@ func main() {
 // 选 8280 而不是 8080：8080 是最容易撞车的端口（各种开发服务器 / 反代默认值），
 // 而 Overdrive 客户端需要稳定的固定端口来拼下载地址。
 const DefaultPort = 8280
+
+// serverName 对外展示的服务名。
+//
+// 容器里 hostname 通常是一串随机 ID，Overdrive 的服务器列表会很难认，
+// 因此允许用 OVERDRIVE_NAME 覆盖（docker-compose 里默认写成 NAS）。
+func serverName() string {
+	if v := strings.TrimSpace(os.Getenv("OVERDRIVE_NAME")); v != "" {
+		return v
+	}
+	if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
+		return strings.TrimSpace(host)
+	}
+	return "NAS"
+}
 
 // defaultPort 默认监听端口，可用环境变量 PORT 覆盖（与 Dockerfile / docker-compose 一致）。
 // 命令行 -port 优先级最高。

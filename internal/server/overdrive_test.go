@@ -179,6 +179,185 @@ func TestOverdriveReleasesRejectsNonPS(t *testing.T) {
 	}
 }
 
+func TestOverdriveManifestCarriesStoreFields(t *testing.T) {
+	h, st := newOverdriveTestServer(t)
+	dir := t.TempDir()
+
+	base := seedPkg(t, st, dir, store.Package{
+		TitleID: "PPSA00100", Title: "Chinese Title", DisplayName: "中文名",
+		Platform: "PS5", Category: "game", Version: "01.000.000",
+	})
+	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00100", Title: "Patch", Platform: "PS5", Category: "patch", FileSize: 2048})
+	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00100", Title: "DLC", Platform: "PS5", Category: "dlc", FileSize: 512})
+
+	// SavePackage 不回填主键，从库里取回真实 ID 再写元数据。
+	games, gerr := st.GetGames("")
+	if gerr != nil || len(games) == 0 {
+		t.Fatalf("找不到刚插入的本体: %v", gerr)
+	}
+	base = games[0]
+
+	if err := st.UpdateMetadata(base.ID, &store.Meta{
+		Summary:     "第一段简介，足够长以便被识别为正文。\n\n第二段简介，同样有内容。",
+		ReleaseDate: "2024-03-15",
+		Developer:   "Studio",
+		Publisher:   "Publisher",
+		Genres:      []string{"Action", "RPG"},
+		Rating:      87,
+		Hero:        "https://cdn.example/hero.jpg",
+		Logo:        "https://cdn.example/logo.png",
+		Screenshots: []string{"https://cdn.example/1.jpg", "https://cdn.example/2.jpg"},
+	}); err != nil {
+		t.Fatalf("UpdateMetadata: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.handleOverdriveManifest(rec, httptest.NewRequest(http.MethodGet, "/api/overdrive/manifest", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var mf odManifest
+	if err := json.Unmarshal(rec.Body.Bytes(), &mf); err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if mf.API != overdriveAPIVersion {
+		t.Errorf("api = %d", mf.API)
+	}
+	if len(mf.Games) != 1 {
+		t.Fatalf("games = %d", len(mf.Games))
+	}
+	g := mf.Games[0]
+	if g.ID != "PPSA00100" || g.GameID != base.ID {
+		t.Errorf("id/game_id = %q/%d", g.ID, g.GameID)
+	}
+	if g.Title != "中文名" {
+		t.Errorf("title = %q", g.Title)
+	}
+	if g.CoverURL != "/api/overdrive/cover/"+itoa(base.ID) {
+		t.Errorf("cover_url = %q", g.CoverURL)
+	}
+	if g.HeroURL == "" || g.LogoURL == "" {
+		t.Errorf("hero/logo 未代理: %+v", g)
+	}
+	// 清单只带首段简介与 hero/logo；截图与完整段落走详情接口。
+	if len(g.Screenshots) != 0 {
+		t.Errorf("manifest 不应携带截图: %v", g.Screenshots)
+	}
+	if g.Rating != 87 || g.Year != 2024 {
+		t.Errorf("rating/year = %d/%d", g.Rating, g.Year)
+	}
+	if g.Summary == "" || len(g.About) != 0 {
+		t.Errorf("summary/about = %q / %v", g.Summary, g.About)
+	}
+	if g.SizeBytes != 1024+2048+512 {
+		t.Errorf("size_bytes = %d, 期望三包合计", g.SizeBytes)
+	}
+	if !g.HasPatch || !g.HasDLC || g.PackageCount != 3 {
+		t.Errorf("patch/dlc/count = %v/%v/%d", g.HasPatch, g.HasDLC, g.PackageCount)
+	}
+	if len(g.Genres) != 2 || g.Developer != "Studio" || g.Publisher != "Publisher" {
+		t.Errorf("元数据字段缺失: %+v", g)
+	}
+
+	// ping 现在能秒回库统计
+	if got := h.odGames.Load(); got != 1 {
+		t.Errorf("ping games = %d", got)
+	}
+}
+
+func TestOverdriveManifestSkipsMissingFiles(t *testing.T) {
+	h, st := newOverdriveTestServer(t)
+	dir := t.TempDir()
+
+	kept := seedPkg(t, st, dir, store.Package{TitleID: "PPSA00200", Title: "Here", Platform: "PS5", Category: "game"})
+	gone := seedPkg(t, st, dir, store.Package{TitleID: "PPSA00201", Title: "Gone", Platform: "PS5", Category: "game"})
+	if err := os.Remove(gone.FilePath); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.handleOverdriveManifest(rec, httptest.NewRequest(http.MethodGet, "/api/overdrive/manifest", nil))
+	var mf odManifest
+	if err := json.Unmarshal(rec.Body.Bytes(), &mf); err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(mf.Games) != 1 || mf.Games[0].ID != kept.TitleID {
+		t.Fatalf("应只保留文件仍存在的游戏: %+v", mf.Games)
+	}
+}
+
+func TestOverdriveGameDetail(t *testing.T) {
+	h, st := newOverdriveTestServer(t)
+	dir := t.TempDir()
+	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00300", Title: "Detail", Platform: "PS5", Category: "game"})
+	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00300", Title: "Patch", Platform: "PS5", Category: "patch"})
+	games, gerr := st.GetGames("")
+	if gerr != nil || len(games) == 0 {
+		t.Fatalf("找不到刚插入的本体: %v", gerr)
+	}
+	if err := st.UpdateMetadata(games[0].ID, &store.Meta{
+		Summary:     "第一段。\n\n第二段。",
+		Screenshots: []string{"https://cdn.example/1.jpg", "https://cdn.example/2.jpg"},
+	}); err != nil {
+		t.Fatalf("UpdateMetadata: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.handleOverdriveGame(rec, httptest.NewRequest(http.MethodGet, "/api/overdrive/games/ppsa00300", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Game     odGame      `json:"game"`
+		Releases []odRelease `json:"releases"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if body.Game.ID != "PPSA00300" || body.Game.PackageCount != 2 || !body.Game.HasPatch {
+		t.Errorf("game = %+v", body.Game)
+	}
+	if len(body.Releases) != 2 || body.Releases[0].Kind != "base" || body.Releases[1].Kind != "patch" {
+		t.Errorf("releases = %+v", body.Releases)
+	}
+	if len(body.Game.About) != 2 || len(body.Game.Screenshots) != 2 {
+		t.Errorf("详情应带完整段落与截图: about=%v shots=%v", body.Game.About, body.Game.Screenshots)
+	}
+
+	// 非白名单平台 / 未知 ID
+	for _, path := range []string{"/api/overdrive/games/BLES00003", "/api/overdrive/games/NOPE00000"} {
+		rec = httptest.NewRecorder()
+		h.handleOverdriveGame(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s status = %d", path, rec.Code)
+		}
+	}
+}
+
+func TestOverdriveDownloadURLUsesRequestHost(t *testing.T) {
+	h, st := newOverdriveTestServer(t)
+	h.cfg.ExternalIP = "" // 模拟未配置 EXTERNAL_IP 的 Docker 部署
+	dir := t.TempDir()
+	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00400", Title: "Host", Platform: "PS5", Category: "game"})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/overdrive/releases/PPSA00400", nil)
+	req.Host = "192.168.1.50:8280"
+	rec := httptest.NewRecorder()
+	h.handleOverdriveReleases(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var body struct {
+		Releases []odRelease `json:"releases"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if !strings.HasPrefix(body.Releases[0].URL, "http://192.168.1.50:8280/download/") {
+		t.Errorf("URL = %q，应回退到请求 Host", body.Releases[0].URL)
+	}
+}
+
 func TestCORSMiddleware(t *testing.T) {
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -268,5 +447,128 @@ func TestContentDispositionAsciiFallback(t *testing.T) {
 	}
 	if !strings.Contains(cd, "filename*=UTF-8''") {
 		t.Errorf("缺少 RFC 5987 形式: %q", cd)
+	}
+}
+
+// TestOverdriveOfflinePageFallback 未跑过刮削时，接口也要能给出 Overdrive 的简介与截图。
+func TestOverdriveOfflinePageFallback(t *testing.T) {
+	h, st := newOverdriveTestServer(t)
+
+	// 离线介绍：只有「欧美版」编号 PPSA20397，用户手上是港版 PPSA26397。
+	cfgDir := t.TempDir()
+	h.cfg.ConfigDir = cfgDir
+	pageDir := filepath.Join(cfgDir, "overdrive_games")
+	if err := os.MkdirAll(pageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	page := `{
+	  "id":"PPSA20397","title":"Alpha Game","platform":"ps5",
+	  "developer":"Studio X","publisher":"Pub Y","release_date":"2024-05-01","metacritic":88,
+	  "genres":["Action"],
+	  "cover":"https://img.example.com/cover.jpg",
+	  "hero":"https://img.example.com/hero.jpg",
+	  "summary":"第一段简介",
+	  "about":["第一段简介","第二段简介"],
+	  "shots":[{"url":"https://img.example.com/s1.jpg"},{"url":"https://img.example.com/s2.jpg"}]
+	}`
+	if err := os.WriteFile(filepath.Join(pageDir, "PPSA20397.json"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 只有编号、没有 TITLE 的文件：靠展示名兜底匹配。
+	betaPage := `{"id":"PPSA88888","title":"Beta Game","platform":"ps5","summary":"beta summary","about":["beta summary"]}`
+	if err := os.WriteFile(filepath.Join(pageDir, "PPSA88888.json"), []byte(betaPage), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	seedPkg(t, st, dir, store.Package{
+		TitleID: "PPSA26397", Title: "Alpha Game", Platform: "PS5", Category: "game",
+	})
+	seedPkg(t, st, dir, store.Package{
+		TitleID: "PPSA77777", Title: "PPSA77777", DisplayName: "Beta Game", Platform: "PS5", Category: "game",
+	})
+	// SavePackage 不回填主键，取回真实记录再断言素材地址。
+	pkgs, err := st.GetPackagesByTitleID("PPSA26397")
+	if err != nil || len(pkgs) == 0 {
+		t.Fatalf("找不到刚插入的本体: %v", err)
+	}
+	base := pkgs[0]
+
+	// ---- manifest：首段简介 + 类型 / 开发商，但不带截图 ----
+	rec := httptest.NewRecorder()
+	h.handleOverdriveManifest(rec, httptest.NewRequest(http.MethodGet, "/api/overdrive/manifest", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("manifest status = %d", rec.Code)
+	}
+	var manifest struct {
+		Games []struct {
+			ID          string   `json:"id"`
+			Summary     string   `json:"summary"`
+			Developer   string   `json:"developer"`
+			Genres      []string `json:"genres"`
+			Screenshots []string `json:"screenshots"`
+			HeroURL     string   `json:"hero_url"`
+		} `json:"games"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("manifest 不是 JSON: %v", err)
+	}
+	if len(manifest.Games) != 2 {
+		t.Fatalf("manifest games = %d", len(manifest.Games))
+	}
+	g := manifest.Games[0]
+	if g.ID != "PPSA26397" {
+		t.Fatalf("首条应是按标题匹配的 Alpha，实际 %s", g.ID)
+	}
+	if g.Summary != "第一段简介" || g.Developer != "Studio X" || len(g.Genres) != 1 {
+		t.Errorf("manifest 未套用离线介绍: %+v", g)
+	}
+	if len(g.Screenshots) != 0 {
+		t.Errorf("manifest 不应携带截图: %v", g.Screenshots)
+	}
+	if g.HeroURL == "" {
+		t.Error("有 hero 时应给出 hero_url")
+	}
+	// 标题就是编号时，用展示名匹配到 Beta 的介绍。
+	beta := manifest.Games[1]
+	if beta.ID != "PPSA77777" || beta.Summary != "beta summary" {
+		t.Errorf("展示名兜底未生效: %+v", beta)
+	}
+
+	// ---- detail：完整段落 + 截图（都走素材代理）----
+	rec = httptest.NewRecorder()
+	h.handleOverdriveGame(rec, httptest.NewRequest(http.MethodGet, "/api/overdrive/games/PPSA26397", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var detail struct {
+		Game odGame `json:"game"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("detail 不是 JSON: %v", err)
+	}
+	if len(detail.Game.About) != 2 {
+		t.Errorf("about = %v", detail.Game.About)
+	}
+	if len(detail.Game.Screenshots) != 2 {
+		t.Fatalf("screenshots = %v", detail.Game.Screenshots)
+	}
+	want := "/api/overdrive/art/" + itoa(base.ID) + "?kind=screenshot&i=1"
+	if detail.Game.Screenshots[1] != want {
+		t.Errorf("screenshot[1] = %q, want %q", detail.Game.Screenshots[1], want)
+	}
+
+	// ---- 素材候选：离线介绍里的地址要排在前面 ----
+	game, err := st.GetPackageByID(base.ID)
+	if err != nil || game == nil {
+		t.Fatalf("GetPackageByID: %v", err)
+	}
+	cands := h.odArtCandidates(game, "screenshot", 1)
+	if len(cands) == 0 || cands[0] != "https://img.example.com/s2.jpg" {
+		t.Errorf("截图候选 = %v", cands)
+	}
+	if cover := h.odArtCandidates(game, "cover", -1); len(cover) == 0 || cover[0] != "https://img.example.com/cover.jpg" {
+		t.Errorf("封面候选 = %v", cover)
 	}
 }

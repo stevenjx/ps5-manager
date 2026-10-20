@@ -135,46 +135,88 @@ http://<主机IP>:8280/tv
 
 ---
 
-## Overdrive 专属协议
+## 配套客户端：NASdrive
 
-面向 PS5 上的 Overdrive 客户端提供一组**只读**接口，与桌面管理界面完全隔离：
+PS5 端是 **[NASdrive](https://github.com/stevenjx/NASdrive)**（由 Overdrive 改造而来）：
+只展示本服务库里的 PS5 / PS4 游戏，选中后直接从 NAS 安装，没有任何在线商店逻辑。
 
-- **只暴露 PS5 / PS4**。PS3 与 Switch 在 manifest、releases、下载地址里全部不可见（后端白名单 `overdrivePlatforms` 统一过滤）
-- **全局 CORS**：中间件包在最外层，网页端可直接 fetch；`Range` / `Content-Range` 等头也已通过 `Access-Control-Expose-Headers` 暴露
-- **离线优先**：命中 `config/overdrive_games/{TitleID}.json` 时零网络返回官方素材
+两端约定一致：NAS 上的 `config/overdrive_games/*.json` 提供简介与截图，
+客户端另有一份同源的内置副本作为离线兜底；港版 / 欧版 / 美版按「标题 + 平台」共用一份介绍。
+
+## Overdrive 专属协议（NASdrive 使用的本地商店 API v2）
+
+PS5 上的 **NASdrive** 是**本地商店**：它只展示本服务库里的 PS5 / PS4 游戏，选中后直接从 NAS
+拉取 PKG 并交给主机安装。这一组接口就是它的全部数据源，与桌面管理界面完全隔离：
+
+- **只暴露 PS5 / PS4**。PS3 与 Switch 在清单、详情、直链里全部不可见（白名单 `overdrivePlatforms` 统一过滤）
+- **只列真实存在的文件**。外接盘离线时数据库记录还在，但清单会自动跳过，避免装到一半失败
+- **全局 CORS**：中间件包在最外层，网页端可直接 fetch；`Range` / `Content-Range` 等头也已暴露
+- **离线优先**：简介、类型、评分、封面、Hero、Logo 与截图都直接取自 `config/overdrive_games/`，
+  **不依赖是否跑过刮削**；刮削结果只用来补空或补更多截图
+- **跨区自动适配**：港版 / 欧版 / 美版的 TitleID 不同，接口会按「标题 + 平台」落到同一份介绍
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/overdrive/ping` | 秒级探活，不查库；返回服务名、时间与支持的平台 |
-| `GET /api/overdrive/manifest` | 在库 PS5 / PS4 游戏清单（只列本体，带补丁 / DLC 标记与包数量） |
-| `GET /api/overdrive/releases/{title_id}` | 该游戏的直装 Release 数组，顺序固定 **本体 → 补丁 → DLC** |
+| `GET /api/overdrive/ping` | 秒级探活，不查库；返回服务名、协议版本、库内游戏数与端口 |
+| `GET /api/overdrive/manifest` | 完整商品清单：卡片 / Spotlight / 筛选所需的全部展示字段 |
+| `GET /api/overdrive/games/{title_id}` | 单款详情：多段简介、截图与包清单（离线数据优先） |
+| `GET /api/overdrive/releases/{title_id}` | 直装 Release 数组，顺序固定 **本体 → 补丁 → DLC** |
+| `GET /api/overdrive/cover/{pkg_id}` | 竖版封面（本地缓存 → 离线素材 → PS Store → PKG 内置图标） |
+| `GET /api/overdrive/icon/{pkg_id}` | 方形图标 |
+| `GET /api/overdrive/art/{pkg_id}?kind=hero\|logo\|banner\|screenshot&i=N` | 高清素材代理（离线素材优先，其次刮削结果，取回后按内容寻址缓存） |
 
-`releases` 里的 `url` 是绝对地址（`http://<EXTERNAL_IP>:8280/download/{id}/{filename}`），
-下载响应固定带 `Accept-Ranges: bytes` 与 `Content-Disposition`（含 RFC 5987 的 `filename*=UTF-8''`，中文文件名不乱码）。
+`manifest` 的每个条目：
+
+```json
+{
+  "id": "PPSA26397", "game_id": 42, "title": "刺客信条：影",
+  "original_title": "Assassin's Creed Shadows", "platform": "PS5",
+  "version": "01.003.000", "size_bytes": 104000000000, "base_size": 98000000000,
+  "cover_url": "/api/overdrive/cover/42",
+  "hero_url": "/api/overdrive/art/42?kind=hero",
+  "logo_url": "/api/overdrive/art/42?kind=logo",
+  "release_date": "2025-03-20", "year": 2025, "rating": 82,
+  "developer": "Ubisoft Quebec", "publisher": "Ubisoft",
+  "genres": ["Action", "RPG"],
+  "summary": "首段简介",
+  "package_count": 3, "has_patch": true, "has_dlc": true
+}
+```
+
+- `original_title` 是未经中文刮削的原始标题（文件名 / PKG 内的 TITLE），用于跨区匹配
+- `summary` 是**首段**简介；`about`（全部段落）与 `screenshots` 只在详情接口里返回。
+  两者都优先取自离线素材，所以即使一次刮削都没跑过，卡片与详情页也不会空着
+- 清单只带**卡片级**字段（首段简介、封面 / Hero / Logo）；完整段落、截图与包清单在
+  `GET /api/overdrive/games/{title_id}` 里返回，避免上千款游戏把单次响应撑爆
+- 素材地址是**相对路径**：客户端拼上自己实际连通的 host（Docker 桥接下最可靠）
+- 下载地址是**绝对路径**：优先 `EXTERNAL_IP`，未配置时回退到请求的 `Host`
+- 下载响应固定带 `Accept-Ranges: bytes` 与 `Content-Disposition`（含 RFC 5987 的 `filename*=UTF-8''`，中文文件名不乱码）
 
 ### 局域网自动发现（UDP）
 
-PS5 上的 Overdrive 不需要手填 NAS 地址：它向局域网广播一条探测，本服务原路回一份 JSON。
+PS5 上的 NASdrive 不需要手填 NAS 地址：它向局域网广播一条探测，本服务原路回一份 JSON。
 
 ```text
 探测（UDP → 255.255.255.255:48620）
-  OVERDRIVE/1 DISCOVER ps5-manager
+  OVERDRIVE/2 DISCOVER ps5-manager
 
 应答（UDP，回到探测方）
-  {"service":"ps5-manager","version":1,"name":"NAS","http_port":8280,
+  {"service":"ps5-manager","version":2,"api":2,"name":"NAS","http_port":8280,
    "manifest_path":"/api/overdrive/manifest","platforms":["PS5","PS4"],"time":"..."}
 ```
 
-- 只应答，不主动广播，平时不产生流量；报文里出现 `ps5-manager` 即应答，方便用 `nc` 调试
+- 只应答，不主动广播，平时不产生流量；报文里出现 `ps5-manager` 或 `overdrive` 即应答，方便用 `nc` 调试
 - 端口由 `DISCOVERY_PORT` 控制（默认 `48620`，设 `0` 关闭）
+- 应答里的 `name` 来自 `OVERDRIVE_NAME`（默认容器 hostname）；建议在 compose 里设成 `NAS`
 - 客户端拿到 `address` + `http_port` 后还会调 `GET /api/overdrive/ping` 校验，
   只有 `service == "ps5-manager"` 才会使用，避免同网段的其它服务被误认
-- 容器需要 `network_mode: host`（本项目默认如此）才能收到广播；桥接网络下需自行映射 `48620/udp`
+- 容器需要 `network_mode: host`（本项目默认如此）才能收到广播；桥接网络下需自行映射 `48620/udp`，
+  或在 NASdrive 的服务器页手动填 `NAS_IP:8280`
 
 手工验证：
 
 ```bash
-printf 'OVERDRIVE/1 DISCOVER ps5-manager' | nc -u -w1 192.168.1.10 48620
+printf 'OVERDRIVE/2 DISCOVER ps5-manager' | nc -u -w1 192.168.1.10 48620
 ```
 
 ### 本地离线元数据
@@ -184,9 +226,19 @@ printf 'OVERDRIVE/1 DISCOVER ps5-manager' | nc -u -w1 192.168.1.10 48620
 这是无 IGDB Key 时也能拿到完整官方素材的主要途径。
 
 **跨区回退**：同一款游戏在不同区的 TitleID 并不相同（例如《刺客信条：影》港版 `PPSA26397`、
-欧美版 `PPSA20397`）。只按 ID 匹配会让这类记录整片落空，因此 TitleID 未命中时还会
-按游戏名再找一次——名称会先做规范化（去掉 `™ ® ©`、撇号、标点，统一大小写），
-完全同名才算命中，并按平台（PS5 / PS4）消歧，不做模糊匹配以免把不同作品串到一起。
+欧美版 `PPSA20397`）。只按 ID 匹配会让这类记录整片落空，因此 TitleID 未命中时还会按游戏名再找一次。
+
+匹配顺序（与 NASdrive 客户端的 `app/nas/pages.js` 完全一致）：
+
+1. **TitleID 精确命中** —— 同区版本
+2. **规范化标题 + 平台** —— 去掉 `™ ® ©`、撇号、标点与大小写差异，并剔除文件名里的
+   `(USA)` / `(Europe)` / `[CUSA03041]` 等区域标签
+3. **核心标题 + 平台** —— 再去掉 `Deluxe / Ultimate / Gold / GOTY / 豪华版 / 年度版` 等版本后缀，
+   让 `Red Dead Redemption 2 Ultimate Edition` 落到标准版
+4. **任意平台同名** —— 仅当该标题在索引里唯一时使用（例如只收录了 PS4 版本）
+
+`Remastered` / `Remake` 不做剥离：它们是不同的作品。平台层用来消歧，避免把 PS4 版本的介绍
+套到同名的 PS5 作品上。索引常驻内存，清单接口逐条查询也不会重复读盘。
 
 > 名称来源于文件名或 PKG 内的 TITLE。如果文件名只有编号（`PPSA26397.pkg`）且 PKG 里读不到标题，
 > 就没有可用于匹配的名称，只能按 ID 命中。建议保持 `游戏名 [TitleID].pkg` 的命名。
@@ -380,7 +432,8 @@ go build -o ps5-manager ./cmd/server
 | `PKG_DIR` | `games` | 游戏文件扫描根目录 |
 | `EXTERNAL_IP` | 自动探测 | PS5 下载 PKG 时使用的本机局域网 IP |
 | `WATCH_INTERVAL` | `5s` | 目录实时监测间隔，设为 `0` 关闭 |
-| `DISCOVERY_PORT` | `48620` | UDP 自动发现端口（Overdrive 靠它找到本机），设为 `0` 关闭 |
+| `DISCOVERY_PORT` | `48620` | UDP 自动发现端口（NASdrive 靠它找到本机），设为 `0` 关闭 |
+| `OVERDRIVE_NAME` | hostname | 在 NASdrive 的服务器列表里显示的名字，建议设为 `NAS` |
 
 **元数据刮削**
 
@@ -498,7 +551,7 @@ internal/
 ├── sw/                Switch NSP / XCI 解析
 ├── cover/             封面文件管理
 ├── discovery/         PS5 局域网发现
-├── beacon/            UDP 自动发现应答（供 Overdrive 找到本机）
+├── beacon/            UDP 自动发现应答（供 NASdrive 找到本机）
 ├── installer/         向 PS5 推送安装任务
 ├── watcher/           目录实时监测
 └── server/            HTTP 路由、处理器与内嵌前端（web.go / assets/）

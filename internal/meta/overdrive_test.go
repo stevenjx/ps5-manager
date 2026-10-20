@@ -244,3 +244,55 @@ func TestLookupOverdriveByNamePlatformDisambiguation(t *testing.T) {
 		t.Error("不指定平台也应命中")
 	}
 }
+
+// TestOverdriveGameForCrossRegion 覆盖「港 / 欧 / 美版本共用一个介绍」的完整匹配顺序。
+func TestOverdriveGameForCrossRegion(t *testing.T) {
+	dir := t.TempDir()
+	writeOverdriveJSON(t, dir, "PPSA11111", `{"id":"PPSA11111","title":"Alpha Game","platform":"ps5","summary":"ps5 alpha"}`)
+	writeOverdriveJSON(t, dir, "CUSA22222", `{"id":"CUSA22222","title":"Alpha Game","platform":"ps4","summary":"ps4 alpha"}`)
+	writeOverdriveJSON(t, dir, "PPSA33333", `{"id":"PPSA33333","title":"Beta Game","platform":"ps5","summary":"ps5 beta"}`)
+	writeOverdriveJSON(t, dir, "CUSA44444", `{"id":"CUSA44444","title":"Beta Game","platform":"ps4","summary":"ps4 beta"}`)
+	writeOverdriveJSON(t, dir, "PPSA55555", `{"id":"PPSA55555","title":"Gamma Game","platform":"ps5","summary":"only gamma"}`)
+	writeOverdriveJSON(t, dir, "PPSA66666", `{"id":"PPSA66666","title":"只狼","platform":"ps5","summary":"sekiro"}`)
+
+	cases := []struct {
+		name     string
+		titleID  string
+		title    string
+		platform string
+		want     string // 期望命中的 TitleID，空表示不该命中
+	}{
+		{"TitleID 精确命中", "PPSA55555", "whatever", "PS5", "PPSA55555"},
+		{"同名不同区按平台选", "", "Alpha Game", "PS4", "CUSA22222"},
+		{"文件名带区域标签", "", "Alpha Game (USA) [CUSA99999]", "PS5", "PPSA11111"},
+		{"版本后缀", "", "Beta Game Ultimate Edition", "PS4", "CUSA44444"},
+		{"中文版本后缀", "", "只狼 豪华版", "PS5", "PPSA66666"},
+		{"任意平台唯一时兜底", "", "Gamma Game", "PS4", "PPSA55555"},
+		{"不同作品不串", "", "Delta Game", "PS5", ""},
+	}
+	for _, c := range cases {
+		item, ok := OverdriveGameFor(dir, c.titleID, c.title, c.platform)
+		got := ""
+		if ok && item != nil {
+			got = item.ID
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestCoreGameName(t *testing.T) {
+	cases := [][2]string{
+		{"red dead redemption 2 ultimate edition", "red dead redemption 2"},
+		{"the last of us part ii digital deluxe edition", "the last of us part ii"},
+		{"只狼 豪华版", "只狼"},
+		{"ghost of tsushima ps5", "ghost of tsushima"},
+		{"uncharted 4 remastered", "uncharted 4 remastered"}, // Remastered 是不同作品，不能删
+	}
+	for _, c := range cases {
+		if got := coreGameName(c[0]); got != c[1] {
+			t.Errorf("coreGameName(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
