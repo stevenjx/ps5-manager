@@ -23,7 +23,7 @@ const indexHTML = `<!DOCTYPE html>
   <meta name="theme-color" content="#07090e">
   <title>Games Manager</title>
   <!-- 自托管样式，完全摆脱 cdn.tailwindcss.com -->
-  <link rel="stylesheet" href="/static/style.css?v=19">
+  <link rel="stylesheet" href="/static/style.css?v=20">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230070d1'/%3E%3Ctext x='50' y='66' text-anchor='middle' font-size='52' font-weight='900' fill='white' font-family='sans-serif'%3EP%3C/text%3E%3C/svg%3E">
 </head>
 <body onclick="closeContextMenu()">
@@ -139,12 +139,12 @@ const indexHTML = `<!DOCTYPE html>
           <span class="nokey-icon">🔓</span>
           <div>
             <b>无需任何 API Key 即可使用。</b><br>
-            内置 5 个免 Key 数据源：<b>本地 gamelist.xml</b>（中文简介 / 中文译名）、
+            内置 4 个免 Key 数据源：<b>本地 gamelist.xml</b>（中文简介 / 中文译名）、
             <b>Bangumi 番组计划</b>（简体中文名 / 中文简介 / 开发商 / 发行商 / 评分）、
             <b>Switch TitleDB</b>（Switch 官方名称与素材）、
-            <b>Hasheous</b> 与 <b>Playmatch</b>（PS3 镜像哈希匹配）。<br>
-            <b>没有 IGDB 凭证也能拿到中文简介</b>——由 Bangumi 提供。<br>
-            下方的 IGDB 与 SteamGridDB 属于<b>可选增强</b>（主要补充高清素材），留空不影响中文简介刮削。
+            <b>Hasheous</b>（PS3 镜像哈希匹配）。<br>
+            <b>没有 RAWG 凭证也能拿到中文简介</b>——由 Bangumi 提供。<br>
+            下方的 RAWG 与 SteamGridDB 属于<b>可选增强</b>（主要补充英文简介、发售日与高清素材），留空不影响中文简介刮削。
           </div>
         </div>
 
@@ -155,22 +155,19 @@ const indexHTML = `<!DOCTYPE html>
           <label class="meta-check"><input type="checkbox" id="metaEnabled"> 启用在线刮削</label>
           <label class="meta-check"><input type="checkbox" id="metaBangumi"> Bangumi 番组计划（免 Key，中文名 / 中文简介）</label>
           <label class="meta-check"><input type="checkbox" id="metaHasheous"> Hasheous 哈希匹配（免 Key，仅 PS3）</label>
-          <label class="meta-check"><input type="checkbox" id="metaPlaymatch"> Playmatch 哈希匹配（免 Key，仅 PS3）</label>
           <label class="meta-check"><input type="checkbox" id="metaTitleDB"> Switch TitleDB（免 Key，首次下载约 90MB，缓存 7 天）</label>
         </div>
 
         <div class="modal-section">
-          <label class="modal-label">IGDB<span class="opt">可选 · 官方元数据兜底</span></label>
+          <label class="modal-label">RAWG<span class="opt">可选 · 官方元数据兜底</span></label>
           <div class="modal-input-row">
-            <input id="metaIGDBId" type="text" placeholder="IGDB Client ID">
-          </div>
-          <div class="modal-input-row" style="margin-top:8px;">
-            <input id="metaIGDBSecret" type="password" placeholder="IGDB Client Secret（留空表示不修改）">
+            <input id="metaRAWGKey" type="password" placeholder="RAWG API Key（留空表示不修改）">
           </div>
           <p class="field-hint">
-            在 <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">dev.twitch.tv/console/apps</a>
-            注册应用（Category 选 Application Integration，Client Type 选 Confidential），
-            名称需全局唯一，建议 <code>romm-&lt;随机串&gt;</code>。需要 Twitch 账号 + 手机 2FA。
+            在 <a href="https://rawg.io/apidocs" target="_blank" rel="noopener">rawg.io/apidocs</a>
+            注册账号后即可在控制台看到 API Key（免费档每月 20000 次请求）。
+            提供英文简介、发售日、开发商 / 发行商、类型与横版背景图；RAWG 不提供竖版封面，
+            封面请配合下方的 SteamGridDB 使用。
           </p>
         </div>
 
@@ -1057,7 +1054,7 @@ const indexHTML = `<!DOCTYPE html>
           const detailOpen = !document.getElementById('gameModal').classList.contains('hidden');
           if (detailOpen) openGameDetail(gameId, true);
         } else if (data.status === 'not_found') {
-          alert('未找到匹配的元数据。\n可尝试：\n· 在文件名中加入 (igdb-游戏ID) 标签强制匹配\n· 在游戏目录放置 gamelist.xml 提供中文简介\n· 检查 IGDB 凭证是否已配置');
+          alert('未找到匹配的元数据。\n可尝试：\n· 在文件名中加入 (rawg-游戏ID) 标签强制匹配\n· 在游戏目录放置 gamelist.xml 提供中文简介\n· 检查 RAWG API Key 是否已配置');
         } else {
           alert('刮削失败: ' + (data.error || ('HTTP ' + r.status)));
         }
@@ -1099,7 +1096,7 @@ const indexHTML = `<!DOCTYPE html>
       if (m.publisher) facts.push('<span class="fact"><b>发行</b>' + esc(m.publisher) + '</span>');
       if (m.rating > 0) facts.push('<span class="fact"><b>评分</b>★ ' + m.rating.toFixed(1) + '</span>');
       facts.push('<span class="fact"><b>容量</b>' + (game.file_size / (1024*1024*1024)).toFixed(2) + ' GB</span>');
-      if (m.igdb_id > 0) facts.push('<span class="fact"><b>IGDB</b>#' + m.igdb_id + '</span>');
+      if (m.rawg_id > 0) facts.push('<span class="fact"><b>RAWG</b>#' + m.rawg_id + '</span>');
       document.getElementById('detailFacts').innerHTML = facts.join('');
 
       // 类型标签
@@ -1300,12 +1297,10 @@ const indexHTML = `<!DOCTYPE html>
         document.getElementById('metaEnabled').checked = !!s.enabled;
         document.getElementById('metaBangumi').checked = s.bangumi_enabled !== false;
         document.getElementById('metaHasheous').checked = !!s.hasheous_enabled;
-        document.getElementById('metaPlaymatch').checked = !!s.playmatch_enabled;
         document.getElementById('metaTitleDB').checked = s.titledb_enabled !== false;
-        document.getElementById('metaIGDBId').value = s.igdb_client_id || '';
-        document.getElementById('metaIGDBSecret').value = '';
-        document.getElementById('metaIGDBSecret').placeholder =
-          s.igdb_configured ? ('已配置（' + (s.igdb_secret_mask || '****') + '），留空表示不修改') : 'IGDB Client Secret';
+        document.getElementById('metaRAWGKey').value = '';
+        document.getElementById('metaRAWGKey').placeholder =
+          s.rawg_configured ? ('已配置（' + (s.rawg_key_mask || '****') + '），留空表示不修改') : 'RAWG API Key';
         document.getElementById('metaSGDBKey').value = '';
         document.getElementById('metaSGDBKey').placeholder =
           s.sgdb_configured ? ('已配置（' + (s.sgdb_key_mask || '****') + '），留空表示不修改') : 'SteamGridDB API Key';
@@ -1321,10 +1316,8 @@ const indexHTML = `<!DOCTYPE html>
         enabled: document.getElementById('metaEnabled').checked,
         bangumi_enabled: document.getElementById('metaBangumi').checked,
         hasheous_enabled: document.getElementById('metaHasheous').checked,
-        playmatch_enabled: document.getElementById('metaPlaymatch').checked,
         titledb_enabled: document.getElementById('metaTitleDB').checked,
-        igdb_client_id: document.getElementById('metaIGDBId').value.trim(),
-        igdb_client_secret: document.getElementById('metaIGDBSecret').value.trim(),
+        rawg_api_key: document.getElementById('metaRAWGKey').value.trim(),
         sgdb_api_key: document.getElementById('metaSGDBKey').value.trim(),
         language: document.getElementById('metaLanguage').value.split(',').map(s => s.trim()).filter(Boolean),
         region: document.getElementById('metaRegion').value.split(',').map(s => s.trim()).filter(Boolean)
@@ -1417,7 +1410,7 @@ const indexHTML = `<!DOCTYPE html>
     }
 
     // 免 Key 数据源（无需任何凭证即可工作）
-    const FREE_SOURCES = { gamelist: 1, titledb: 1, hasheous: 1, playmatch: 1 };
+    const FREE_SOURCES = { gamelist: 1, titledb: 1, hasheous: 1 };
     function renderMetaStatus(data) {
       const box = document.getElementById('metaStatusBox');
       const p = data.pipeline;
@@ -1432,13 +1425,13 @@ const indexHTML = `<!DOCTYPE html>
             '</div>';
         };
 
-        const noKey = !p.igdb_configured && !p.sgdb_configured;
+        const noKey = !p.rawg_configured && !p.sgdb_configured;
         const modeLine = noKey
-          ? '<div class="meta-mode ok">当前为<b>免 Key 模式</b>：中文名与中文简介由 gamelist.xml / Bangumi / Switch TitleDB 提供，PS3 哈希匹配由 Hasheous / Playmatch 提供</div>'
+          ? '<div class="meta-mode ok">当前为<b>免 Key 模式</b>：中文名与中文简介由 gamelist.xml / Bangumi / Switch TitleDB 提供，PS3 哈希匹配由 Hasheous 提供</div>'
           : '<div class="meta-mode">已配置增强数据源：' +
-            (p.igdb_configured ? '<span class="chip-ok">IGDB ✓</span>' : '') +
+            (p.rawg_configured ? '<span class="chip-ok">RAWG ✓</span>' : '') +
             (p.sgdb_configured ? '<span class="chip-ok">SteamGridDB ✓</span>' : '') +
-            (p.igdb_configured ? '' : '<span class="chip-off">IGDB 未配置</span>') +
+            (p.rawg_configured ? '' : '<span class="chip-off">RAWG 未配置</span>') +
             (p.sgdb_configured ? '' : '<span class="chip-off">SteamGridDB 未配置</span>') +
             '</div>';
 

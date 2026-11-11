@@ -150,7 +150,7 @@ func (s *Store) initSchema() error {
 // metaColumns 元数据刮削所需的列（列名 -> 建表片段）。
 // 全部带默认值，保证旧库升级后既有记录仍可正常读写。
 var metaColumns = []struct{ name, ddl string }{
-	{"igdb_id", "INTEGER NOT NULL DEFAULT 0"},
+	{"rawg_id", "INTEGER NOT NULL DEFAULT 0"},
 	{"name_cn", "TEXT DEFAULT ''"},
 	{"summary", "TEXT DEFAULT ''"},
 	{"release_date", "TEXT DEFAULT ''"},
@@ -192,7 +192,7 @@ func (s *Store) migrateMetaColumns() error {
 
 	// 便于按「是否已刮削」筛选
 	if _, err := s.db.Exec(
-		`CREATE INDEX IF NOT EXISTS idx_packages_igdb_id ON packages(igdb_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_packages_rawg_id ON packages(rawg_id);`,
 	); err != nil {
 		return err
 	}
@@ -201,6 +201,36 @@ func (s *Store) migrateMetaColumns() error {
 	); err != nil {
 		return err
 	}
+
+	// 元数据源已从 IGDB 切换为 RAWG，清掉废弃的 igdb_id 列
+	if err := s.migrateDropIGDBColumn(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// migrateDropIGDBColumn 删除历史遗留的 igdb_id 列及其索引。
+//
+// SQLite 3.35+ 才支持 ALTER TABLE ... DROP COLUMN。删除失败只记日志、不阻断启动：
+// 该列已不再被任何代码读写，留着也无害。
+func (s *Store) migrateDropIGDBColumn() error {
+	var exists int
+	if err := s.db.QueryRow(
+		`SELECT COUNT(1) FROM pragma_table_info('packages') WHERE name = 'igdb_id'`,
+	).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return nil
+	}
+	if _, err := s.db.Exec(`DROP INDEX IF EXISTS idx_packages_igdb_id`); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`ALTER TABLE packages DROP COLUMN igdb_id`); err != nil {
+		log.Printf("[Store] 删除废弃列 igdb_id 失败（不影响运行）: %v", err)
+		return nil
+	}
+	log.Printf("[Store] packages 表已删除废弃列 igdb_id")
 	return nil
 }
 

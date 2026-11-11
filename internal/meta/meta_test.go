@@ -54,65 +54,104 @@ func TestComputeFileHashes(t *testing.T) {
 	}
 }
 
-func TestFileHashes_PlaymatchQuery(t *testing.T) {
-	h := FileHashes{MD5: "m", SHA1: "s", CRC: "c"}
-	q := h.PlaymatchQuery()
-	if q["md5"] != "m" || q["sha1"] != "s" || q["crc"] != "c" {
-		t.Errorf("Playmatch 参数名应为小写 md5/sha1/crc，得到 %v", q)
-	}
-}
+// ---------- RAWG ----------
 
-// ---------- IGDB ----------
-
-func TestIGDBImageURL(t *testing.T) {
-	cases := []struct{ in, size, want string }{
-		{"//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg", "t_cover_big_2x",
-			"https://images.igdb.com/igdb/image/upload/t_cover_big_2x/abc.jpg"},
-		{"//images.igdb.com/igdb/image/upload/t_screenshot_med/x.png", "t_1080p",
-			"https://images.igdb.com/igdb/image/upload/t_1080p/x.png"},
-		{"", "t_cover_big_2x", ""},
-	}
-	for _, c := range cases {
-		if got := igdbImageURL(c.in, c.size); got != c.want {
-			t.Errorf("igdbImageURL(%q,%q) = %q, 期望 %q", c.in, c.size, got, c.want)
+func TestRAWG_PlatformIDs(t *testing.T) {
+	// 对照 GET /api/platforms
+	want := map[string]int{"ps3": 16, "ps4": 18, "ps5": 187, "switch": 7}
+	for slug, id := range want {
+		if rawgPlatformIDs[slug] != id {
+			t.Errorf("rawgPlatformIDs[%s] = %d, 期望 %d", slug, rawgPlatformIDs[slug], id)
 		}
 	}
 }
 
-func TestPickBestIGDB_PrefersBaseGameOverDLC(t *testing.T) {
-	games := []igdbGame{
-		{ID: 1, Name: "God of War", Category: igdbCategoryDLCAddon,
-			Platforms: []igdbPlatform{{ID: 167}}},
-		{ID: 2, Name: "God of War", Category: igdbCategoryMainGame,
-			Platforms: []igdbPlatform{{ID: 167}}},
-	}
-	best := pickBestIGDB(games, "God of War", "ps5")
-	if best == nil || best.ID != 2 {
-		t.Errorf("应选中本体（id=2），得到 %+v", best)
-	}
-}
-
-func TestPickBestIGDB_PlatformBonus(t *testing.T) {
+func TestPickBestRAWG_PlatformBonus(t *testing.T) {
 	// 名称完全相同，PS5 平台条目应胜出
-	games := []igdbGame{
-		{ID: 1, Name: "Astro Bot", Category: igdbCategoryMainGame,
-			Platforms: []igdbPlatform{{ID: 48}}},
-		{ID: 2, Name: "Astro Bot", Category: igdbCategoryMainGame,
-			Platforms: []igdbPlatform{{ID: 167}}},
+	games := []rawgGame{
+		{ID: 1, Name: "Astro Bot", Platforms: []rawgPlatform{{ID: 18}}},
+		{ID: 2, Name: "Astro Bot", Platforms: []rawgPlatform{{ID: 187}}},
 	}
-	best := pickBestIGDB(games, "Astro Bot", "ps5")
+	best := pickBestRAWG(games, "Astro Bot", "ps5")
 	if best == nil || best.ID != 2 {
 		t.Errorf("应选中 PS5 条目（id=2），得到 %+v", best)
 	}
 }
 
-func TestIGDB_PlatformIDs(t *testing.T) {
-	// 对照 RomM backend/adapters/services/igdb.py -> IGDB_PLATFORM_LIST
-	want := map[string]int{"ps3": 9, "ps4": 48, "ps5": 167, "switch": 130}
-	for slug, id := range want {
-		if igdbPlatformIDs[slug] != id {
-			t.Errorf("igdbPlatformIDs[%s] = %d, 期望 %d", slug, igdbPlatformIDs[slug], id)
-		}
+func TestConvertRAWG_Fields(t *testing.T) {
+	g := rawgGame{
+		ID:              3498,
+		Name:            "Grand Theft Auto V",
+		DescriptionRaw:  "Rockstar 的开放世界。",
+		Released:        "2013-09-17",
+		Rating:          4.47,
+		BackgroundImage: "https://media.rawg.io/media/games/hero.jpg",
+		Genres:          []rawgNamed{{Name: "Action"}, {Name: "Shooter"}},
+		Developers:      []rawgNamed{{Name: "Rockstar North"}},
+		Publishers:      []rawgNamed{{Name: "Rockstar Games"}},
+		ShortScreenshots: []rawgShortScreenshot{
+			{Image: "https://media.rawg.io/media/shots/1.jpg"},
+		},
+	}
+	r := convertRAWG(g)
+
+	if r.Source != SourceRAWG {
+		t.Errorf("Source = %q", r.Source)
+	}
+	if r.RAWGID != 3498 || r.Title != "Grand Theft Auto V" {
+		t.Errorf("ID/Title 不正确: %+v", r)
+	}
+	if r.ReleaseDate != "2013-09-17" {
+		t.Errorf("ReleaseDate = %q", r.ReleaseDate)
+	}
+	// RAWG 评分是 0..5，需换算成界面使用的 0..100
+	if r.Rating != 89.4 {
+		t.Errorf("Rating = %v, 期望 89.4（4.47 * 20）", r.Rating)
+	}
+	if r.Developer != "Rockstar North" || r.Publisher != "Rockstar Games" {
+		t.Errorf("厂商不正确: dev=%q pub=%q", r.Developer, r.Publisher)
+	}
+	if len(r.Genres) != 2 {
+		t.Errorf("Genres = %v", r.Genres)
+	}
+	if r.Artwork.Hero == "" || len(r.Artwork.Screenshots) != 1 {
+		t.Errorf("素材缺失: %+v", r.Artwork)
+	}
+	// RAWG 没有竖版封面，不能把 16:9 背景图塞进 2:3 的封面位
+	if r.Artwork.Cover != "" {
+		t.Errorf("Cover 应留空，得到 %q", r.Artwork.Cover)
+	}
+}
+
+func TestConvertRAWG_StripsHTMLDescription(t *testing.T) {
+	g := rawgGame{ID: 1, Name: "X", Description: "<p>Hello&nbsp;<b>World</b></p>"}
+	if got := convertRAWG(g).Summary; got != "Hello World" {
+		t.Errorf("Summary = %q, 期望 HTML 被剥成纯文本", got)
+	}
+}
+
+func TestRAWG_ScreenshotsFallback(t *testing.T) {
+	// 列表与详情都没带截图时，应回退到 /games/{id}/screenshots
+	mux := http.NewServeMux()
+	mux.HandleFunc("/games", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"count":1,"results":[{"id":7,"name":"Xenoblade"}]}`))
+	})
+	mux.HandleFunc("/games/7/screenshots", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"count":1,"results":[{"image":"https://media.rawg.io/s1.jpg"}]}`))
+	})
+	mux.HandleFunc("/games/7", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":7,"name":"Xenoblade","description_raw":"d"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c := &RAWGClient{apiKey: "k", http: newHTTPClient(5 * time.Second), baseURL: srv.URL}
+	r, err := c.Search(context.Background(), "Xenoblade", "ps5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Artwork.Screenshots) != 1 {
+		t.Fatalf("截图应为 1 张，得到 %v", r.Artwork.Screenshots)
 	}
 }
 
@@ -270,7 +309,6 @@ func TestHasheousLookup(t *testing.T) {
 		_, _ = w.Write([]byte(`{
   "id": 42,
   "name": "Demon's Souls",
-  "metadata": [{"source": "IGDB", "immutableId": "1064"}],
   "attributes": [{"attributeName": "Logo", "link": "/images/logo.png"}],
   "signatures": {"Redump": {}}
 }`))
@@ -288,52 +326,14 @@ func TestHasheousLookup(t *testing.T) {
 	if r == nil {
 		t.Fatal("未命中")
 	}
-	if r.IGDBID != 1064 {
-		t.Errorf("IGDBID = %d, 期望 1064", r.IGDBID)
+	if r.Title != "Demon's Souls" {
+		t.Errorf("Title = %q，应由 Hasheous 回填", r.Title)
 	}
 	if r.Artwork.Cover != srv.URL+"/images/logo.png" {
 		t.Errorf("Cover = %q", r.Artwork.Cover)
 	}
-	if r.Title != "Demon's Souls" {
-		t.Errorf("Title = %q", r.Title)
-	}
 	if atomic.LoadInt32(&calls) != 1 {
 		t.Errorf("请求次数 = %d", calls)
-	}
-}
-
-// ---------- Playmatch ----------
-
-func TestPlaymatchLookup(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/identify/ids" {
-			t.Errorf("路径 = %s", r.URL.Path)
-		}
-		// Playmatch 参数名为小写 md5 / sha1 / crc
-		if r.URL.Query().Get("md5") != "abc" {
-			t.Errorf("md5 参数 = %q", r.URL.Query().Get("md5"))
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-  "gameMatchType": "FullMatch",
-  "externalMetadata": [
-    {"providerName": "IGDB", "providerId": 7346},
-    {"providerName": "MOBYGAMES", "providerId": 99}
-  ]
-}`))
-	}))
-	defer srv.Close()
-
-	cfg := DefaultConfig()
-	cfg.PlaymatchURL = srv.URL
-	c := NewPlaymatchClient(cfg)
-
-	r, err := c.Lookup(context.Background(), FileHashes{MD5: "abc"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r == nil || r.IGDBID != 7346 {
-		t.Fatalf("IGDBID 应为 7346，得到 %+v", r)
 	}
 }
 
@@ -399,45 +399,43 @@ func TestSGDBEscapePathSegment(t *testing.T) {
 
 // ---------- 流水线 ----------
 
-// fakeIGDBServer 伪造 IGDB 令牌与查询接口
-func fakeIGDBServer(t *testing.T, gamesJSON string) *httptest.Server {
+// fakeRAWGServer 伪造 RAWG 检索（/games）与详情（/games/{id}）接口
+func fakeRAWGServer(t *testing.T, listJSON, detailJSON string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"access_token":"tok","expires_in":3600}`))
-	})
-	mux.HandleFunc("/v4/games", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Client-ID") == "" || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			t.Errorf("缺少 IGDB 鉴权头: Client-ID=%q Authorization=%q",
-				r.Header.Get("Client-ID"), r.Header.Get("Authorization"))
+	mux.HandleFunc("/games", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("key") == "" {
+			t.Error("缺少 RAWG key 查询参数")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(gamesJSON))
+		_, _ = w.Write([]byte(listJSON))
+	})
+	mux.HandleFunc("/games/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(detailJSON))
 	})
 	return httptest.NewServer(mux)
 }
 
-func newTestPipeline(t *testing.T, cfg Config, igdbSrv *httptest.Server) *Pipeline {
+func newTestPipeline(t *testing.T, cfg Config, rawgSrv *httptest.Server) *Pipeline {
 	t.Helper()
 	p := NewPipeline(cfg, t.TempDir())
-	// 单元测试必须完全离线：这些用例只验证 IGDB / TitleDB / 哈希分支。
+	// 单元测试必须完全离线：这些用例只验证 RAWG / TitleDB / 哈希分支。
 	// Bangumi 没有可注入的 baseURL，若保持启用就会真的请求 api.bgm.tv，
 	// 在 CI 上表现为 20s 超时后整个 test job 失败。
 	p.bangumi = &BangumiClient{enabled: false}
-	if igdbSrv != nil {
-		p.igdb = &IGDBClient{
-			clientID: "cid", clientSecret: "sec",
-			http:     newHTTPClient(5 * time.Second),
-			tokenURL: igdbSrv.URL + "/token",
-			apiBase:  igdbSrv.URL + "/v4",
+	if rawgSrv != nil {
+		p.rawg = &RAWGClient{
+			apiKey:  "test-key",
+			http:    newHTTPClient(5 * time.Second),
+			baseURL: rawgSrv.URL,
 		}
 	}
 	return p
 }
 
-func TestPipeline_GamelistBeatsIGDB(t *testing.T) {
-	// 本地中文简介应胜出；IGDB 只补空缺字段（发售日期/开发商）
+func TestPipeline_GamelistBeatsRAWG(t *testing.T) {
+	// 本地中文简介应胜出；RAWG 只补空缺字段（发售日期/开发商/背景图）
 	dir := t.TempDir()
 	gameDir := filepath.Join(dir, "God of War")
 	if err := os.MkdirAll(gameDir, 0o755); err != nil {
@@ -452,20 +450,23 @@ func TestPipeline_GamelistBeatsIGDB(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	igdbSrv := fakeIGDBServer(t, `[{
-		"id": 1064, "name": "God of War", "summary": "IGDB English summary",
-		"first_release_date": 1524182400, "category": 0,
-		"cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/c.jpg"},
-		"involved_companies": [{"developer": true, "company": {"name": "Santa Monica Studio"}}],
-		"platforms": [{"id": 167, "name": "PlayStation 5"}]
-	}]`)
-	defer igdbSrv.Close()
+	rawgSrv := fakeRAWGServer(t,
+		`{"count":1,"results":[{"id":1064,"name":"God of War","released":"2018-04-20",
+			"background_image":"https://media.rawg.io/media/games/gow.jpg",
+			"platforms":[{"id":187,"name":"PlayStation 5"}]}]}`,
+		`{"id":1064,"name":"God of War","description_raw":"RAWG English summary",
+			"released":"2018-04-20","rating":4.6,
+			"background_image":"https://media.rawg.io/media/games/gow.jpg",
+			"developers":[{"name":"Santa Monica Studio"}],
+			"publishers":[{"name":"Sony Interactive Entertainment"}],
+			"platforms":[{"id":187,"name":"PlayStation 5"}]}`)
+	defer rawgSrv.Close()
 
 	cfg := DefaultConfig()
-	p := newTestPipeline(t, cfg, igdbSrv)
+	p := newTestPipeline(t, cfg, rawgSrv)
 
 	target := Target{
-		GameID: 1, Platform: "ps5", FilePath: pkg,
+		Platform: "ps5", FilePath: pkg,
 		GameName: "God of War", TitleID: "CUSA07408",
 	}
 	r, err := p.Scrape(context.Background(), target, dir)
@@ -482,42 +483,34 @@ func TestPipeline_GamelistBeatsIGDB(t *testing.T) {
 	if r.NameCN != "战神" {
 		t.Errorf("NameCN = %q", r.NameCN)
 	}
-	// IGDB 补齐本地没有的字段
+	// RAWG 补齐本地没有的字段
 	if r.Developer != "Santa Monica Studio" {
-		t.Errorf("Developer = %q（应由 IGDB 补齐）", r.Developer)
+		t.Errorf("Developer = %q（应由 RAWG 补齐）", r.Developer)
 	}
 	if r.ReleaseDate != "2018-04-20" {
-		t.Errorf("ReleaseDate = %q（应由 IGDB 补齐）", r.ReleaseDate)
+		t.Errorf("ReleaseDate = %q（应由 RAWG 补齐）", r.ReleaseDate)
 	}
-	if r.Sources[FieldDeveloper] != SourceIGDB {
-		t.Errorf("Developer 来源应为 igdb，得到 %q", r.Sources[FieldDeveloper])
+	if r.Sources[FieldDeveloper] != SourceRAWG {
+		t.Errorf("Developer 来源应为 rawg，得到 %q", r.Sources[FieldDeveloper])
 	}
-	if r.IGDBID != 1064 {
-		t.Errorf("IGDBID = %d", r.IGDBID)
+	if r.RAWGID != 1064 {
+		t.Errorf("RAWGID = %d", r.RAWGID)
 	}
-	if !strings.Contains(r.Artwork.Cover, "t_cover_big_2x") {
-		t.Errorf("封面应被改写为高清尺寸，得到 %q", r.Artwork.Cover)
+	if !strings.Contains(r.Artwork.Hero, "media.rawg.io") {
+		t.Errorf("背景图应来自 RAWG，得到 %q", r.Artwork.Hero)
 	}
 }
 
 func TestPipeline_InlineProviderTagSkipsSearch(t *testing.T) {
-	// (igdb-1234) 内联标签应直接按 ID 取，不做名称搜索
+	// (rawg-1234) 内联标签应直接按 ID 取，不做名称搜索
 	var searchCalled int32
 	mux := http.NewServeMux()
-	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"access_token":"tok","expires_in":3600}`))
+	mux.HandleFunc("/games", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&searchCalled, 1)
+		_, _ = w.Write([]byte(`{"count":0,"results":[]}`))
 	})
-	mux.HandleFunc("/v4/games", func(w http.ResponseWriter, r *http.Request) {
-		buf := make([]byte, 4096)
-		n, _ := r.Body.Read(buf)
-		body := string(buf[:n])
-		if strings.Contains(body, "search") {
-			atomic.AddInt32(&searchCalled, 1)
-		}
-		if !strings.Contains(body, "where id = 1234") {
-			t.Errorf("应按 ID 查询，实际 body = %q", body)
-		}
-		_, _ = w.Write([]byte(`[{"id":1234,"name":"Bound Game","summary":"s","category":0}]`))
+	mux.HandleFunc("/games/1234", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":1234,"name":"Bound Game","description_raw":"s"}`))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -526,7 +519,7 @@ func TestPipeline_InlineProviderTagSkipsSearch(t *testing.T) {
 	p := newTestPipeline(t, cfg, srv)
 
 	target := Target{
-		GameID: 2, Platform: "ps5", GameName: "Some Localized Name",
+		Platform: "ps5", GameName: "Some Localized Name",
 		ProviderID: 1234, TitleID: "CUSA00000",
 	}
 	r, err := p.Scrape(context.Background(), target, "")
@@ -542,7 +535,7 @@ func TestPipeline_InlineProviderTagSkipsSearch(t *testing.T) {
 }
 
 func TestPipeline_PS5NeverHashes(t *testing.T) {
-	// PS5 严禁哈希：Hasheous / Playmatch 都不应被调用
+	// PS5 严禁哈希：Hasheous 不应被调用
 	var hashCalls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&hashCalls, 1)
@@ -558,10 +551,9 @@ func TestPipeline_PS5NeverHashes(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.HasheousURL = srv.URL
-	cfg.PlaymatchURL = srv.URL
 	p := newTestPipeline(t, cfg, nil)
 
-	target := Target{GameID: 3, Platform: "ps5", FilePath: pkg, GameName: "Some Game"}
+	target := Target{Platform: "ps5", FilePath: pkg, GameName: "Some Game"}
 	if _, err := p.Scrape(context.Background(), target, dir); err != nil {
 		t.Fatalf("Scrape 报错: %v", err)
 	}
@@ -571,12 +563,12 @@ func TestPipeline_PS5NeverHashes(t *testing.T) {
 }
 
 func TestPipeline_PS3UsesHashMatch(t *testing.T) {
-	// PS3 允许哈希：应调用 Hasheous 并回填 IGDB ID
+	// PS3 允许哈希：应调用 Hasheous 并回填官方名称
 	var hashCalls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&hashCalls, 1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":1,"name":"Demon's Souls","metadata":[{"source":"IGDB","immutableId":"1064"}]}`))
+		_, _ = w.Write([]byte(`{"id":1,"name":"Demon's Souls"}`))
 	}))
 	defer srv.Close()
 
@@ -588,11 +580,10 @@ func TestPipeline_PS3UsesHashMatch(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.HasheousURL = srv.URL
-	cfg.PlaymatchEnabled = false
 	cfg.SwitchTitleDBURLs = nil
 	p := newTestPipeline(t, cfg, nil)
 
-	target := Target{GameID: 4, Platform: "ps3", FilePath: iso, GameName: "Demon's Souls"}
+	target := Target{Platform: "ps3", FilePath: iso, GameName: "Demon's Souls"}
 	r, err := p.Scrape(context.Background(), target, dir)
 	if err != nil {
 		t.Fatalf("Scrape 报错: %v", err)
@@ -600,8 +591,8 @@ func TestPipeline_PS3UsesHashMatch(t *testing.T) {
 	if n := atomic.LoadInt32(&hashCalls); n != 1 {
 		t.Errorf("PS3 应发起 1 次哈希匹配，实际 %d 次", n)
 	}
-	if r.IGDBID != 1064 {
-		t.Errorf("IGDBID = %d, 期望 1064", r.IGDBID)
+	if r.Title != "Demon's Souls" {
+		t.Errorf("Title = %q，应由 Hasheous 回填", r.Title)
 	}
 }
 
@@ -624,7 +615,7 @@ func TestPipeline_SwitchUsesTitleDB(t *testing.T) {
 	p := newTestPipeline(t, cfg, nil)
 
 	target := Target{
-		GameID: 5, Platform: "switch", FilePath: nsp,
+		Platform: "switch", FilePath: nsp,
 		GameName: "The Legend of Zelda", TitleID: "0100F2C0115B6000",
 	}
 	r, err := p.Scrape(context.Background(), target, dir)
@@ -662,7 +653,7 @@ func TestPipeline_DisabledStillReadsGamelist(t *testing.T) {
 	cfg.Enabled = false
 	p := newTestPipeline(t, cfg, nil)
 
-	r, err := p.Scrape(context.Background(), Target{GameID: 6, Platform: "ps5", FilePath: f}, dir)
+	r, err := p.Scrape(context.Background(), Target{Platform: "ps5", FilePath: f}, dir)
 	if err != nil {
 		t.Fatalf("Scrape 报错: %v", err)
 	}
@@ -674,8 +665,7 @@ func TestPipeline_DisabledStillReadsGamelist(t *testing.T) {
 // ---------- 配置 ----------
 
 func TestConfigFromEnv(t *testing.T) {
-	t.Setenv("IGDB_CLIENT_ID", "cid")
-	t.Setenv("IGDB_CLIENT_SECRET", "sec")
+	t.Setenv("RAWG_API_KEY", "rawg-key")
 	t.Setenv("STEAMGRIDDB_API_KEY", "sgdb")
 	t.Setenv("HASHEOUS_API_ENABLED", "false")
 	t.Setenv("METADATA_LANGUAGE", "zh,en,ja")
@@ -683,8 +673,8 @@ func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("SWITCH_TITLEDB_URLS", "https://a/CN.zh.json, https://b/US.en.json")
 
 	c := ConfigFromEnv()
-	if !c.HasIGDB() {
-		t.Error("HasIGDB 应为 true")
+	if !c.HasRAWG() {
+		t.Error("HasRAWG 应为 true")
 	}
 	if !c.HasSGDB() {
 		t.Error("HasSGDB 应为 true")
@@ -705,13 +695,13 @@ func TestConfigFromEnv(t *testing.T) {
 
 func TestConfigResolve_SettingsFallback(t *testing.T) {
 	// 环境变量优先；环境变量为空时回退到 settings 表
-	c := Config{IGDBClientID: "", IGDBClientSecret: "from-env"}
-	got := c.Resolve(stubSettings{"igdb_client_id": "from-settings", "igdb_client_secret": "ignored"})
-	if got.IGDBClientID != "from-settings" {
-		t.Errorf("IGDBClientID = %q，应从 settings 补齐", got.IGDBClientID)
+	c := Config{RAWGAPIKey: "", SteamGridDBKey: "from-env"}
+	got := c.Resolve(stubSettings{"rawg_api_key": "from-settings", "sgdb_api_key": "ignored"})
+	if got.RAWGAPIKey != "from-settings" {
+		t.Errorf("RAWGAPIKey = %q，应从 settings 补齐", got.RAWGAPIKey)
 	}
-	if got.IGDBClientSecret != "from-env" {
-		t.Errorf("IGDBClientSecret = %q，环境变量应优先", got.IGDBClientSecret)
+	if got.SteamGridDBKey != "from-env" {
+		t.Errorf("SteamGridDBKey = %q，环境变量应优先", got.SteamGridDBKey)
 	}
 }
 
@@ -739,10 +729,10 @@ func TestResultMerge_FirstMatchWins(t *testing.T) {
 	out.Merge(first)
 
 	second := newResult()
-	second.Source = SourceIGDB
-	second.Summary = "IGDB 简介"
-	second.Publisher = "IGDB 发行商"
-	second.Developer = "IGDB 开发商"
+	second.Source = SourceRAWG
+	second.Summary = "RAWG 简介"
+	second.Publisher = "RAWG 发行商"
+	second.Developer = "RAWG 开发商"
 	out.Merge(second)
 
 	if out.Summary != "中文简介" {
@@ -751,10 +741,10 @@ func TestResultMerge_FirstMatchWins(t *testing.T) {
 	if out.Publisher != "本地发行商" {
 		t.Errorf("Publisher 应保留首个命中值，得到 %q", out.Publisher)
 	}
-	if out.Developer != "IGDB 开发商" {
+	if out.Developer != "RAWG 开发商" {
 		t.Errorf("Developer 应被后续源补齐，得到 %q", out.Developer)
 	}
-	if out.Sources[FieldSummary] != SourceGamelist || out.Sources[FieldDeveloper] != SourceIGDB {
+	if out.Sources[FieldSummary] != SourceGamelist || out.Sources[FieldDeveloper] != SourceRAWG {
 		t.Errorf("来源记录不正确: %v", out.Sources)
 	}
 }

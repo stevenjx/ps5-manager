@@ -10,7 +10,7 @@ import (
 // Meta 一条记录的刮削元数据。
 // 字段与 meta.Result 对应，来源信息保留在 Sources 里便于界面标注出处。
 type Meta struct {
-	IGDBID      int64             `json:"igdb_id"`
+	RAWGID      int64             `json:"rawg_id"`
 	NameCN      string            `json:"name_cn"`
 	Summary     string            `json:"summary"`
 	ReleaseDate string            `json:"release_date"`
@@ -34,7 +34,7 @@ func (m *Meta) IsEmpty() bool {
 	if m == nil {
 		return true
 	}
-	return m.Summary == "" && m.NameCN == "" && m.IGDBID == 0 &&
+	return m.Summary == "" && m.NameCN == "" && m.RAWGID == 0 &&
 		m.Cover == "" && m.ReleaseDate == ""
 }
 
@@ -89,13 +89,13 @@ func (s *Store) UpdateMetadata(id int64, m *Meta) error {
 
 	_, err := s.db.Exec(`
 		UPDATE packages SET
-			igdb_id = ?, name_cn = ?, summary = ?, release_date = ?,
+			rawg_id = ?, name_cn = ?, summary = ?, release_date = ?,
 			developer = ?, publisher = ?, genres = ?, rating = ?,
 			meta_source = ?, meta_sources = ?,
 			art_cover = ?, art_hero = ?, art_logo = ?, art_banner = ?, art_screenshots = ?, art_videos = ?,
 			meta_updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
-		m.IGDBID, m.NameCN, m.Summary, m.ReleaseDate,
+		m.RAWGID, m.NameCN, m.Summary, m.ReleaseDate,
 		m.Developer, m.Publisher, string(genres), m.Rating,
 		m.Source, string(sources),
 		m.Cover, m.Hero, m.Logo, m.Banner, string(shots), string(videos),
@@ -108,7 +108,7 @@ func (s *Store) UpdateMetadata(id int64, m *Meta) error {
 func (s *Store) ClearMetadata(id int64) error {
 	_, err := s.db.Exec(`
 		UPDATE packages SET
-			igdb_id = 0, name_cn = '', summary = '', release_date = '',
+			rawg_id = 0, name_cn = '', summary = '', release_date = '',
 			developer = '', publisher = '', genres = '', rating = 0,
 			meta_source = '', meta_sources = '',
 			art_cover = '', art_hero = '', art_logo = '', art_banner = '', art_screenshots = '', art_videos = '',
@@ -117,7 +117,7 @@ func (s *Store) ClearMetadata(id int64) error {
 	return err
 }
 
-const metaSelectColumns = `coalesce(igdb_id,0), coalesce(name_cn,''), coalesce(summary,''),
+const metaSelectColumns = `coalesce(rawg_id,0), coalesce(name_cn,''), coalesce(summary,''),
 	coalesce(release_date,''), coalesce(developer,''), coalesce(publisher,''),
 	coalesce(genres,''), coalesce(rating,0), coalesce(meta_source,''),
 	coalesce(meta_sources,''), coalesce(art_cover,''), coalesce(art_hero,''),
@@ -129,7 +129,7 @@ func scanMeta(scan func(...any) error) (*Meta, error) {
 	var genres, sources, shots, videos string
 	var updated sql.NullTime
 	if err := scan(
-		&m.IGDBID, &m.NameCN, &m.Summary, &m.ReleaseDate, &m.Developer, &m.Publisher,
+		&m.RAWGID, &m.NameCN, &m.Summary, &m.ReleaseDate, &m.Developer, &m.Publisher,
 		&genres, &m.Rating, &m.Source, &sources,
 		&m.Cover, &m.Hero, &m.Logo, &m.Banner, &shots, &videos, &updated,
 	); err != nil {
@@ -299,7 +299,7 @@ type MetaStats struct {
 	Total       int `json:"total"`
 	Scraped     int `json:"scraped"`
 	WithSummary int `json:"with_summary"`
-	WithIGDBID  int `json:"with_igdb_id"`
+	WithRAWGID  int `json:"with_rawg_id"`
 	WithArtwork int `json:"with_artwork"`
 }
 
@@ -311,10 +311,10 @@ func (s *Store) CountMeta() (MetaStats, error) {
 			COUNT(1),
 			SUM(CASE WHEN coalesce(meta_source,'') <> '' THEN 1 ELSE 0 END),
 			SUM(CASE WHEN coalesce(summary,'') <> '' THEN 1 ELSE 0 END),
-			SUM(CASE WHEN coalesce(igdb_id,0) > 0 THEN 1 ELSE 0 END),
+			SUM(CASE WHEN coalesce(rawg_id,0) > 0 THEN 1 ELSE 0 END),
 			SUM(CASE WHEN coalesce(art_cover,'') <> '' OR coalesce(art_hero,'') <> '' THEN 1 ELSE 0 END)
 		FROM packages
 		WHERE coalesce(category,'game') = 'game'
-	`).Scan(&st.Total, &st.Scraped, &st.WithSummary, &st.WithIGDBID, &st.WithArtwork)
+	`).Scan(&st.Total, &st.Scraped, &st.WithSummary, &st.WithRAWGID, &st.WithArtwork)
 	return st, err
 }

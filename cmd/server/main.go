@@ -88,14 +88,14 @@ func main() {
 	handler.SetPipeline(pipeline)
 	{
 		pc := pipeline.Config()
-		log.Printf("[Meta] 元数据刮削: enabled=%v bangumi=%v titledb=%v igdb=%v steamgriddb=%v hasheous=%v playmatch=%v",
-			pc.Enabled, pc.BangumiEnabled, pc.TitleDBEnabled, pc.HasIGDB(), pc.HasSGDB(),
-			pc.HasheousEnabled, pc.PlaymatchEnabled)
+		log.Printf("[Meta] 元数据刮削: enabled=%v bangumi=%v titledb=%v rawg=%v steamgriddb=%v hasheous=%v",
+			pc.Enabled, pc.BangumiEnabled, pc.TitleDBEnabled, pc.HasRAWG(), pc.HasSGDB(),
+			pc.HasheousEnabled)
 		log.Printf("[Meta] 语言优先级=%v 地区优先级=%v", pc.Language, pc.Region)
-		if !pc.HasIGDB() && !pc.HasSGDB() {
-			log.Printf("[Meta] 未配置 IGDB / SteamGridDB 凭证；中文名与中文简介由免 Key 数据源提供（gamelist.xml / Bangumi / Switch TitleDB）")
-		} else if !pc.HasIGDB() {
-			log.Printf("[Meta] 未配置 IGDB 凭证；中文名与中文简介由免 Key 数据源提供（gamelist.xml / Bangumi / Switch TitleDB）")
+		if !pc.HasRAWG() && !pc.HasSGDB() {
+			log.Printf("[Meta] 未配置 RAWG / SteamGridDB 凭证；中文名与中文简介由免 Key 数据源提供（gamelist.xml / Bangumi / Switch TitleDB）")
+		} else if !pc.HasRAWG() {
+			log.Printf("[Meta] 未配置 RAWG 凭证；中文名与中文简介由免 Key 数据源提供（gamelist.xml / Bangumi / Switch TitleDB）")
 		}
 	}
 

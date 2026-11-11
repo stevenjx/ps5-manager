@@ -10,11 +10,10 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 )
 
-// FileHashes 一个文件的三种哈希（Hasheous / Playmatch 都需要）
+// FileHashes 一个文件的三种哈希（Hasheous 需要）
 type FileHashes struct {
 	MD5  string `json:"mD5,omitempty"`
 	SHA1 string `json:"shA1,omitempty"`
@@ -24,11 +23,6 @@ type FileHashes struct {
 // Empty 是否一个哈希都没有
 func (h FileHashes) Empty() bool {
 	return h.MD5 == "" && h.SHA1 == "" && h.CRC == ""
-}
-
-// PlaymatchQuery 返回 Playmatch 使用的查询参数名（小写）
-func (h FileHashes) PlaymatchQuery() map[string]string {
-	return map[string]string{"md5": h.MD5, "sha1": h.SHA1, "crc": h.CRC}
 }
 
 // ComputeFileHashes 流式计算文件 MD5 / SHA1 / CRC32。
@@ -80,12 +74,8 @@ func ComputeFileHashes(ctx context.Context, path string) (FileHashes, error) {
 // hasheousResponse Hasheous /Lookup/ByHash 的响应体。
 // 键名与字段结构取自 RomM backend/handler/metadata/hasheous_handler.py 的解析逻辑。
 type hasheousResponse struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Metadata []struct {
-		Source      string `json:"source"`
-		ImmutableID any    `json:"immutableId"`
-	} `json:"metadata"`
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
 	Attributes []struct {
 		AttributeName string `json:"attributeName"`
 		Link          string `json:"link"`
@@ -116,7 +106,7 @@ func NewHasheousClient(cfg Config) *HasheousClient {
 // Enabled 是否启用
 func (c *HasheousClient) Enabled() bool { return c != nil && c.enabled }
 
-// Lookup 按文件哈希查询，命中返回 Result（含 IGDB ID），未命中返回 (nil, nil)
+// Lookup 按文件哈希查询，命中返回 Result（官方名称 / Logo），未命中返回 (nil, nil)
 func (c *HasheousClient) Lookup(ctx context.Context, h FileHashes) (*Result, error) {
 	if !c.Enabled() || h.Empty() {
 		return nil, nil
@@ -155,16 +145,6 @@ func (c *HasheousClient) Lookup(ctx context.Context, h FileHashes) (*Result, err
 		r.Sources[FieldTitle] = SourceHasheous
 	}
 
-	for _, m := range resp.Metadata {
-		if !strings.EqualFold(strings.TrimSpace(m.Source), "IGDB") {
-			continue
-		}
-		if id := numericID(m.ImmutableID); id > 0 {
-			r.IGDBID = id
-			break
-		}
-	}
-
 	for _, a := range resp.Attributes {
 		if strings.EqualFold(a.AttributeName, "Logo") && strings.TrimSpace(a.Link) != "" {
 			link := a.Link
@@ -191,89 +171,4 @@ func baseOrigin(base string) string {
 		return base[:i+3+slash]
 	}
 	return base
-}
-
-// numericID 兼容字符串 / 数字两种 immutableId 表示
-func numericID(v any) int64 {
-	switch t := v.(type) {
-	case float64:
-		return int64(t)
-	case int:
-		return int64(t)
-	case int64:
-		return t
-	case string:
-		id, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64)
-		if err != nil {
-			return 0
-		}
-		return id
-	}
-	return 0
-}
-
-// ---------- Playmatch ----------
-
-// playmatchResponse Playmatch /identify/ids 的响应体。
-// 字段名取自 RomM backend/handler/metadata/playmatch_handler.py。
-type playmatchResponse struct {
-	GameMatchType    string `json:"gameMatchType"`
-	ExternalMetadata []struct {
-		ProviderName string `json:"providerName"`
-		ProviderID   any    `json:"providerId"`
-	} `json:"externalMetadata"`
-}
-
-// PlaymatchClient 免 API Key 的哈希匹配客户端（Playmatch 限速 4 req/s）
-type PlaymatchClient struct {
-	enabled bool
-	baseURL string
-	http    *http.Client
-}
-
-// NewPlaymatchClient 构造 Playmatch 客户端
-func NewPlaymatchClient(cfg Config) *PlaymatchClient {
-	base := strings.TrimRight(strings.TrimSpace(cfg.PlaymatchURL), "/")
-	if base == "" {
-		base = DefaultPlaymatchURL
-	}
-	return &PlaymatchClient{
-		enabled: cfg.PlaymatchEnabled,
-		baseURL: base,
-		http:    newHTTPClient(cfg.Timeout),
-	}
-}
-
-// Enabled 是否启用
-func (c *PlaymatchClient) Enabled() bool { return c != nil && c.enabled }
-
-// Lookup 按文件哈希查询，命中返回 Result（含 IGDB ID）
-func (c *PlaymatchClient) Lookup(ctx context.Context, h FileHashes) (*Result, error) {
-	if !c.Enabled() || h.Empty() {
-		return nil, nil
-	}
-	url := joinQuery(c.baseURL+"/identify/ids", h.PlaymatchQuery())
-
-	var resp playmatchResponse
-	if err := getJSON(ctx, c.http, url, nil, &resp); err != nil {
-		return nil, err
-	}
-
-	r := newResult()
-	r.Source = SourcePlaymatch
-	found := false
-	for _, m := range resp.ExternalMetadata {
-		if !strings.EqualFold(strings.TrimSpace(m.ProviderName), "IGDB") {
-			continue
-		}
-		if id := numericID(m.ProviderID); id > 0 {
-			r.IGDBID = id
-			found = true
-			break
-		}
-	}
-	if !found {
-		return nil, nil
-	}
-	return r, nil
 }

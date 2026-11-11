@@ -9,7 +9,7 @@
 自动扫描入库 · **免 Key 刮削中文元数据** · 抓取官方封面 · 局域网发现 PS5 · 一键把 PKG 推送到 PS5 安装。
 
 > **不需要任何 API Key 就能拿到中文游戏名与中文简介。**
-> 内置 Bangumi、Switch TitleDB、Hasheous、Playmatch 等免 Key 数据源；IGDB 与 SteamGridDB 仅作可选增强。
+> 内置 Bangumi、Switch TitleDB、Hasheous 等免 Key 数据源；RAWG 与 SteamGridDB 仅作可选增强。
 
 ---
 
@@ -39,7 +39,7 @@
 
 ### 元数据刮削
 
-- **中文优先**的字段回退流水线（`gamelist → Bangumi → TitleDB → 哈希 → IGDB → SteamGridDB`）
+- **中文优先**的字段回退流水线（`gamelist → Bangumi → TitleDB → 哈希 → RAWG → SteamGridDB`）
 - 内置**繁简转换**（OpenCC 词表，3221 字），港版 / 台版繁体名可自动匹配简体中文数据源
 - 按覆盖率打分的相似度匹配，避免「包含即命中」造成的长尾误配
 - 每个字段独立记录来源，缺失时平滑回退，**任何单个数据源失败都不会中断扫描**
@@ -50,7 +50,7 @@
 - Switch：**封面与图标分开获取**——封面优先 SteamGridDB 的 2:3 竖版图（配置 Key 时），
   否则用 tinfoil.media 的官方 16:9 主视觉（免 Key，命中率高）；图标用官方方形图标。
   三类图片分目录缓存（`covers/switch-banners`、`covers/switch-icons`），互不覆盖
-- **官方截图与宣传视频**：配置 IGDB 后自动抓取（截图 1280×720，视频取 YouTube ID）；
+- **官方截图**：配置 RAWG 后自动抓取（16:9 官方截图）；
   一张截图都没有时用 Hero / 封面兜底，保证画廊不空
 - 可选 SteamGridDB 补齐高清封面 / Hero 背景 / 透明 Logo / 横版 Banner
 - 右键菜单支持手动上传封面、在线重取、删除封面
@@ -223,7 +223,7 @@ printf 'OVERDRIVE/2 DISCOVER ps5-manager' | nc -u -w1 192.168.1.10 48620
 
 `config/overdrive_games/` 下按 `{TitleID}.json` 存放官方素材（封面 / Hero / 透明 Logo / 评分 / 多段图文简介 / 截图）。
 刮削流水线把它排在**第 0 位**：命中且已具备「简介 + 封面」时直接短路，不再发起任何网络请求——
-这是无 IGDB Key 时也能拿到完整官方素材的主要途径。
+这是无 RAWG Key 时也能拿到完整官方素材的主要途径。
 
 **跨区回退**：同一款游戏在不同区的 TitleID 并不相同（例如《刺客信条：影》港版 `PPSA26397`、
 欧美版 `PPSA20397`）。只按 ID 匹配会让这类记录整片落空，因此 TitleID 未命中时还会按游戏名再找一次。
@@ -355,9 +355,9 @@ go build -o ps5-manager ./cmd/server
 | 修订 | `(Rev 1)` `(Rev A)` | |
 | PS 序列号 | `[BLES00932]` `[CUSA00207]` `[PPSA07408]` | 自动识别，PS3 可用于哈希匹配 |
 | Switch TitleID | `[01007EF00011E000]` | 16 位十六进制 |
-| 数据源 ID | `(igdb-1234)` | 内联标签，命中后**直接按 ID 精确获取**，跳过名称搜索 |
+| 数据源 ID | `(rawg-1234)` | 内联标签，命中后**直接按 ID 精确获取**，跳过名称搜索 |
 
-完整的标签解析规则见 [`games-manager/NAMING-CONVENTIONS.md`](games-manager/NAMING-CONVENTIONS.md)（解析顺序严格照搬 RomM 5.4.0 的 `parse_tags` 实现）。
+解析顺序严格照搬 RomM 5.4.0 的 `parse_tags` 实现，代码见 `internal/naming/naming.go`。
 
 ### 本地中文元数据（可选，优先级最高）
 
@@ -390,9 +390,8 @@ go build -o ps5-manager ./cmd/server
 | **本地 `gamelist.xml`** | 🟢 免 Key | 中文名、中文简介、开发商、发行商、类型、本地封面 | 全平台 |
 | **Bangumi**（bgm.tv） | 🟢 免 Key | 简体中文名、中文简介、开发商、发行商、评分、封面 | 全平台 |
 | **Switch TitleDB** | 🟢 免 Key | Switch 官方名称、简介、发行商、Banner、BoxArt、截图 | Switch |
-| **Hasheous** | 🟢 免 Key | 镜像哈希 → IGDB ID | 仅 PS3 |
-| **Playmatch** | 🟢 免 Key | 镜像哈希 → IGDB ID | 仅 PS3 |
-| IGDB | ⚪ 可选增强 | 官方英文简介、发售日、开发商、发行商、竖版封面、截图 | 全平台 |
+| **Hasheous** | 🟢 免 Key | 镜像哈希 → 官方名称、Logo | 仅 PS3 |
+| RAWG | ⚪ 可选增强 | 官方英文简介、发售日、开发商、发行商、类型、评分、横版背景、截图 | 全平台 |
 | SteamGridDB | ⚪ 可选增强 | 高清封面、Hero 背景、透明 Logo、横版 Banner（**仅图片，无文字**） | 全平台 |
 
 > ⚠️ SteamGridDB 只提供图片素材，**不提供任何文字简介**。中文简介来自 Bangumi 或 `gamelist.xml`。
@@ -403,20 +402,21 @@ go build -o ps5-manager ./cmd/server
 1. gamelist      本地中文（最高优先级，离线可用）
 2. bangumi       中文在线（免 Key）
 3. titledb       Switch 官方（按 TitleID 精确匹配）
-4. hasheous / playmatch   哈希匹配 → 回填 IGDB ID（仅 PS3）
-5. igdb          英文官方兜底
+4. hasheous      哈希匹配 → 回填官方名称（仅 PS3）
+5. rawg          英文官方兜底
 6. sgdb          高清素材补齐（只填空缺字段）
 ```
 
 每个字段独立回退：**中文源排在英文源之前**，因此已有中文简介时不会被英文简介顶替；
-只有中文源全部落空才会回退到 IGDB。封面也做了兜底处理——IGDB / SteamGridDB 都没有时才使用 Bangumi 的封面。
+只有中文源全部落空才会回退到 RAWG。封面也做了兜底处理——RAWG / SteamGridDB 都没有时才使用 Bangumi 的封面
+（RAWG 本身不提供竖版封面，只有 16:9 背景图）。
 
 ### 哈希策略（重要约束）
 
 - **只有 PS3 允许全文件哈希匹配**（标准 Redump 镜像体积可控，且文件名不规范的情况多）
 - **PS4 / PS5 的 PKG 与 Switch 的 NSP/XCI 严禁哈希**：这些文件动辄数十 GB，全文件读取会造成大量 IO 开销
 
-它们只走「规范化文件名 + `(igdb-xxxx)` 语义化标签」的纯文件名匹配。
+它们只走「规范化文件名 + `(rawg-xxxx)` 语义化标签」的纯文件名匹配。
 
 ---
 
@@ -442,10 +442,8 @@ go build -o ps5-manager ./cmd/server
 | `METADATA_ENABLED` | `true` | 在线刮削总开关（关闭后仍会读取本地 `gamelist.xml`） |
 | `BANGUMI_ENABLED` | `true` | Bangumi 中文源（免 Key） |
 | `HASHEOUS_API_ENABLED` | `true` | Hasheous 哈希匹配（免 Key） |
-| `PLAYMATCH_API_ENABLED` | `true` | Playmatch 哈希匹配（免 Key） |
 | `SWITCH_TITLEDB_ENABLED` | `true` | Switch TitleDB（**首次下载约 90MB**，缓存 7 天，可关闭） |
-| `IGDB_CLIENT_ID` | 空 | 可选增强，[申请地址](https://dev.twitch.tv/console/apps) |
-| `IGDB_CLIENT_SECRET` | 空 | 可选增强 |
+| `RAWG_API_KEY` | 空 | 可选增强，[申请地址](https://rawg.io/apidocs)（免费档 20000 次/月） |
 | `STEAMGRIDDB_API_KEY` | 空 | 可选增强，[申请地址](https://www.steamgriddb.com/profile/preferences/api) |
 | `METADATA_LANGUAGE` | `zh,en` | 语言优先级 |
 | `METADATA_REGION` | `cn,us,eu,jp,wor` | 地区优先级 |
@@ -455,7 +453,6 @@ go build -o ps5-manager ./cmd/server
 | `METADATA_TITLEDB_TTL` | `168h` | TitleDB 缓存有效期 |
 | `BANGUMI_API_URL` | `https://api.bgm.tv` | 可替换为自建镜像 |
 | `HASHEOUS_API_URL` | `https://hasheous.org/api/v1` | |
-| `PLAYMATCH_API_URL` | `https://playmatch.retrorealm.dev/api/v2` | |
 | `SWITCH_TITLEDB_URLS` | `.../titledb/master/US.en.json` | 逗号分隔，按顺序尝试 |
 
 > **安全约定**：所有 API Key 只从环境变量或数据库 settings 表读取，
@@ -542,8 +539,7 @@ internal/
 │   ├── tradsimp.go    繁→简映射（OpenCC 子集，自动生成）
 │   ├── titledb.go     Switch TitleDB（流式解析 90MB）
 │   ├── hasheous.go    哈希匹配
-│   ├── playmatch.go   哈希匹配
-│   ├── igdb.go        IGDB 官方元数据
+│   ├── rawg.go        RAWG 官方元数据
 │   └── sgdb.go        SteamGridDB 素材
 ├── scanner/           扫描、入库、刮削调度、封面抓取
 ├── store/             SQLite 持久化 + schema 自动迁移
@@ -562,8 +558,8 @@ internal/
 ## 常见问题
 
 **Q：需要申请 API Key 吗？**
-不需要。Bangumi、Switch TitleDB、Hasheous、Playmatch、本地 `gamelist.xml` 全部免 Key。
-IGDB 与 SteamGridDB 只用于补充高清素材，配置与否都不影响中文简介。
+不需要。Bangumi、Switch TitleDB、Hasheous、本地 `gamelist.xml` 全部免 Key。
+RAWG 与 SteamGridDB 只用于补充英文简介与高清素材，配置与否都不影响中文简介。
 
 **Q：为什么 Switch 游戏的简介是英文的？**
 Switch 走 TitleDB 官方数据源（英文）。部分日系游戏在 Bangumi 的条目名是日文，
@@ -571,7 +567,7 @@ Switch 走 TitleDB 官方数据源（英文）。部分日系游戏在 Bangumi �
 
 **Q：为什么 PS3 没有自动封面？**
 PS3 没有公开的官方封面接口（PS Store 那个接口只覆盖 PS4/PS5）。
-可在 `gamelist.xml` 里用 `<image>./cover.jpg</image>` 指定本地图片，或配置 IGDB / SteamGridDB。
+可在 `gamelist.xml` 里用 `<image>./cover.jpg</image>` 指定本地图片，或配置 SteamGridDB（RAWG 不提供竖版封面）。
 
 **Q：Switch TitleDB 首次为什么要下载 90MB？**
 它包含全部美版 Switch 游戏的官方名称、简介、发行商与素材。
@@ -594,7 +590,7 @@ PS5 会从这个地址拉取 PKG，所以必须是 PS5 能访问到的地址。
 | [OpenCC](https://github.com/BYVoid/OpenCC) `TSCharacters.txt` | 繁→简单字映射表（生成 `internal/meta/tradsimp.go`） | Apache-2.0 |
 | [blawar/titledb](https://github.com/blawar/titledb) | Switch 官方 TitleDB 数据 | 见上游仓库 |
 | [Bangumi](https://bgm.tv) | 中文元数据 | 见官网 API 条款 |
-| [IGDB](https://www.igdb.com) | 官方游戏元数据 | 见 Twitch 开发者条款 |
+| [RAWG](https://rawg.io) | 官方游戏元数据 | 见官网 API 条款 |
 | [SteamGridDB](https://www.steamgriddb.com) | 高清图片素材 | 见官网条款 |
 
 ### 免责声明

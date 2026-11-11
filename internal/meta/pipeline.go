@@ -14,37 +14,35 @@ import (
 //  1. gamelist  —— 本地 gamelist.xml，注入中文官方简介与中文译名（最高优先级）
 //  2. bangumi   —— 中文在线源（免 Key）：简体中文名 / 中文简介 / 开发商 / 发行商 / 评分
 //  3. titledb   —— Switch 专用：按 TitleID 精确匹配官方 eShop 名称 / 简介 / Banner / BoxArt
-//  4. hasheous / playmatch —— 哈希匹配（仅 PS3 白名单平台），命中后回填 IGDB ID
-//  5. igdb      —— 通用兜底：官方简介、发售日期、开发商/发行商、竖版封面、截图
+//  4. hasheous  —— 哈希匹配（仅 PS3 白名单平台），回填官方名称
+//  5. rawg      —— 通用兜底：官方简介、发售日期、开发商/发行商、横版背景、截图
 //  6. sgdb      —— SteamGridDB：补齐高清封面 / 透明 Logo / Hero 背景（不覆盖已有）
 //
-// 中文优先：gamelist 与 bangumi 都排在 TitleDB / IGDB 之前，因此有中文简介时
+// 中文优先：gamelist 与 bangumi 都排在 TitleDB / RAWG 之前，因此有中文简介时
 // 不会被英文数据顶替；只有中文源全部落空时才回退到英文源。
 //
 // 严格约束：PS4 / PS5 / Switch **不参与哈希计算**（见 HashingAllowed），
-// 它们只走「规范化文件名 + (igdb-xxxx) 语义化标签」纯文件名匹配。
+// 它们只走「规范化文件名 + (rawg-xxxx) 语义化标签」纯文件名匹配。
 type Pipeline struct {
-	cfg       Config
-	gamelist  *GamelistProvider
-	titledb   *TitleDB
-	bangumi   *BangumiClient
-	hasheous  *HasheousClient
-	playmatch *PlaymatchClient
-	igdb      *IGDBClient
-	sgdb      *SGDBClient
+	cfg      Config
+	gamelist *GamelistProvider
+	titledb  *TitleDB
+	bangumi  *BangumiClient
+	hasheous *HasheousClient
+	rawg     *RAWGClient
+	sgdb     *SGDBClient
 }
 
 // NewPipeline 构造流水线。cacheDir 用于 TitleDB 等大文件落盘缓存。
 func NewPipeline(cfg Config, cacheDir string) *Pipeline {
 	return &Pipeline{
-		cfg:       cfg,
-		gamelist:  NewGamelistProvider(),
-		titledb:   NewTitleDB(cfg, cacheDir),
-		bangumi:   NewBangumiClient(cfg),
-		hasheous:  NewHasheousClient(cfg),
-		playmatch: NewPlaymatchClient(cfg),
-		igdb:      NewIGDBClient(cfg),
-		sgdb:      NewSGDBClient(cfg),
+		cfg:      cfg,
+		gamelist: NewGamelistProvider(),
+		titledb:  NewTitleDB(cfg, cacheDir),
+		bangumi:  NewBangumiClient(cfg),
+		hasheous: NewHasheousClient(cfg),
+		rawg:     NewRAWGClient(cfg),
+		sgdb:     NewSGDBClient(cfg),
 	}
 }
 
@@ -56,8 +54,8 @@ func (p *Pipeline) OnlineEnabled() bool {
 	if p == nil || !p.cfg.Enabled {
 		return false
 	}
-	return p.igdb.Enabled() || p.sgdb.Enabled() || p.bangumi.Enabled() ||
-		p.hasheous.Enabled() || p.playmatch.Enabled() || len(p.cfg.SwitchTitleDBURLs) > 0
+	return p.rawg.Enabled() || p.sgdb.Enabled() || p.bangumi.Enabled() ||
+		p.hasheous.Enabled() || len(p.cfg.SwitchTitleDBURLs) > 0
 }
 
 // Scrape 对单个目标执行完整回退流水线。
@@ -112,9 +110,9 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 	}
 
 	// ---- 2) Bangumi 中文元数据（免 Key；中文简介优先于英文源）----
-	// 排在 TitleDB / IGDB 之前，确保中文名与中文简介不会被英文数据顶替。
+	// 排在 TitleDB / RAWG 之前，确保中文名与中文简介不会被英文数据顶替。
 	// 仅在「尚无简介」时检索，避免对已有中文本地简介的记录做无谓请求。
-	// 封面此处先不合并，留给 IGDB / SteamGridDB 优先，最后再兜底（见函数末尾）。
+	// 封面此处先不合并，留给 RAWG / SteamGridDB 优先，最后再兜底（见函数末尾）。
 	var bg *Result
 	if p.bangumi.Enabled() && out.Summary == "" {
 		if kws := bangumiKeywords(t, out); len(kws) > 0 {
@@ -141,33 +139,33 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 	}
 
 	// ---- 4) 哈希匹配（仅白名单平台；PS4/PS5/Switch 严禁哈希）----
-	igdbID := t.ProviderID
-	if igdbID == 0 && HashingAllowed(t.Platform) && strings.TrimSpace(t.FilePath) != "" {
-		igdbID = p.hashMatch(ctx, t, out, &errs)
+	// 已有 (rawg-xxxx) 内联 ID 时跳过，避免无谓的整文件哈希。
+	if t.ProviderID == 0 && HashingAllowed(t.Platform) && strings.TrimSpace(t.FilePath) != "" {
+		p.hashMatch(ctx, t, out, &errs)
 	}
 
-	// ---- 5) IGDB 官方元数据（英文兜底）----
-	if p.igdb.Enabled() {
-		var ig *Result
+	// ---- 5) RAWG 官方元数据（英文兜底）----
+	if p.rawg.Enabled() {
+		var rg *Result
 		var err error
-		if igdbID > 0 {
-			ig, err = p.igdb.FetchByID(ctx, igdbID)
+		if t.ProviderID > 0 {
+			rg, err = p.rawg.FetchByID(ctx, t.ProviderID)
 			if err != nil {
 				errs = append(errs, err)
 			}
 		}
-		if ig == nil {
+		if rg == nil {
 			searchName := strings.TrimSpace(out.Title)
 			if searchName == "" {
 				searchName = strings.TrimSpace(t.GameName)
 			}
-			ig, err = p.igdb.Search(ctx, searchName, t.Platform)
+			rg, err = p.rawg.Search(ctx, searchName, t.Platform)
 			if err != nil {
 				errs = append(errs, err)
 			}
 		}
-		if ig != nil {
-			out.Merge(ig)
+		if rg != nil {
+			out.Merge(rg)
 		}
 	}
 
@@ -187,7 +185,8 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 		}
 	}
 
-	// 封面兜底：IGDB / SteamGridDB 均未提供封面时，采用 Bangumi 的竖版封面
+	// 封面兜底：RAWG / SteamGridDB 均未提供封面时，采用 Bangumi 的竖版封面
+	// （RAWG 本身没有竖版封面，只有 16:9 背景图，因此这条兜底比过去更常命中）
 	if out.Artwork.Cover == "" && bg != nil && bg.Artwork.Cover != "" {
 		out.Artwork.Cover = bg.Artwork.Cover
 		out.Sources[FieldCover] = SourceBangumi
@@ -225,36 +224,25 @@ func bangumiKeywords(t Target, out *Result) []string {
 	return kws
 }
 
-// hashMatch 计算文件哈希并依次尝试 Hasheous、Playmatch
-func (p *Pipeline) hashMatch(ctx context.Context, t Target, out *Result, errs *[]error) int64 {
+// hashMatch 计算文件哈希并交给 Hasheous 匹配官方名称。
+func (p *Pipeline) hashMatch(ctx context.Context, t Target, out *Result, errs *[]error) {
 	hashes, err := ComputeFileHashes(ctx, t.FilePath)
 	if err != nil {
 		*errs = append(*errs, err)
-		return 0
+		return
 	}
 	if hashes.Empty() {
-		return 0
+		return
 	}
 	log.Printf("[Meta] 哈希匹配 %s (%s) md5=%s", t.GameName, t.Platform, truncate(hashes.MD5, 12))
 
-	var igdbID int64
 	if p.hasheous.Enabled() {
 		if res, err := p.hasheous.Lookup(ctx, hashes); err != nil {
 			*errs = append(*errs, err)
 		} else if res != nil {
 			out.Merge(res)
-			igdbID = res.IGDBID
 		}
 	}
-	if igdbID == 0 && p.playmatch.Enabled() {
-		if res, err := p.playmatch.Lookup(ctx, hashes); err != nil {
-			*errs = append(*errs, err)
-		} else if res != nil {
-			out.Merge(res)
-			igdbID = res.IGDBID
-		}
-	}
-	return igdbID
 }
 
 // SGDBEnabled 是否配置了 SteamGridDB（批量补 Hero 图需要它）
@@ -340,10 +328,8 @@ func (p *Pipeline) Status() map[string]any {
 			"enabled": p.cfg.TitleDBEnabled, "free": true},
 		{"id": string(SourceHasheous), "name": "Hasheous（免 Key，仅 PS3 哈希）",
 			"enabled": p.hasheous.Enabled(), "free": true},
-		{"id": string(SourcePlaymatch), "name": "Playmatch（免 Key，仅 PS3 哈希）",
-			"enabled": p.playmatch.Enabled(), "free": true},
-		{"id": string(SourceIGDB), "name": "IGDB（官方元数据兜底）",
-			"enabled": p.igdb.Enabled(), "free": false},
+		{"id": string(SourceRAWG), "name": "RAWG Database（官方元数据兜底）",
+			"enabled": p.rawg.Enabled(), "free": false},
 		{"id": string(SourceSGDB), "name": "SteamGridDB（高清素材）",
 			"enabled": p.sgdb.Enabled(), "free": false},
 	}
@@ -351,19 +337,18 @@ func (p *Pipeline) Status() map[string]any {
 	return map[string]any{
 		"enabled":          p.cfg.Enabled,
 		"online_enabled":   p.OnlineEnabled(),
-		"igdb_configured":  p.igdb.Enabled(),
+		"rawg_configured":  p.rawg.Enabled(),
 		"sgdb_configured":  p.sgdb.Enabled(),
 		"bangumi_enabled":  p.bangumi.Enabled(),
-		"igdb_client_id":   p.cfg.IGDBClientID,
-		"igdb_secret":      Mask(p.cfg.IGDBClientSecret),
+		"rawg_key":         Mask(p.cfg.RAWGAPIKey),
 		"sgdb_key":         Mask(p.cfg.SteamGridDBKey),
 		"language":         p.cfg.Language,
 		"region":           p.cfg.Region,
 		"concurrency":      p.cfg.Concurrency,
-		"priority":         []string{"gamelist", "bangumi", "titledb", "hasheous", "playmatch", "igdb", "sgdb"},
+		"priority":         []string{"gamelist", "bangumi", "titledb", "hasheous", "rawg", "sgdb"},
 		"hash_platforms":   []string{"ps3"},
 		"chinese_sources":  []string{"gamelist", "bangumi", "titledb"},
-		"no_key_available": p.bangumi.Enabled() || p.hasheous.Enabled() || p.playmatch.Enabled() || p.cfg.TitleDBEnabled,
+		"no_key_available": p.bangumi.Enabled() || p.hasheous.Enabled() || p.cfg.TitleDBEnabled,
 		"sources":          sources,
 	}
 }

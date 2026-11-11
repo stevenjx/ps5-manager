@@ -46,6 +46,49 @@ func TestSchema_MigrationIsIdempotent(t *testing.T) {
 	defer st2.Close()
 }
 
+// 旧库升级：历史数据里带 igdb_id 列与索引，升级后应被清掉并补上 rawg_id。
+func TestSchema_DropsLegacyIGDBColumn(t *testing.T) {
+	_, dbPath := newTestStore(t)
+
+	legacy, err := sql.Open("sqlite3", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE packages ADD COLUMN igdb_id INTEGER NOT NULL DEFAULT 0`,
+		`CREATE INDEX idx_packages_igdb_id ON packages(igdb_id)`,
+	} {
+		if _, err := legacy.Exec(stmt); err != nil {
+			t.Fatalf("构造旧库失败: %v", err)
+		}
+	}
+	_ = legacy.Close()
+
+	st, err := NewStore(dbPath, filepath.Join(filepath.Dir(dbPath), "covers"))
+	if err != nil {
+		t.Fatalf("升级旧库失败: %v", err)
+	}
+	defer st.Close()
+
+	var n int
+	if err := st.db.QueryRow(
+		`SELECT COUNT(1) FROM pragma_table_info('packages') WHERE name = 'igdb_id'`,
+	).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Error("升级后 igdb_id 列应已被删除")
+	}
+	if err := st.db.QueryRow(
+		`SELECT COUNT(1) FROM pragma_table_info('packages') WHERE name = 'rawg_id'`,
+	).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Error("升级后应存在 rawg_id 列")
+	}
+}
+
 func TestSavePackageAndMetadata(t *testing.T) {
 	st, _ := newTestStore(t)
 
@@ -73,7 +116,7 @@ func TestSavePackageAndMetadata(t *testing.T) {
 	id := games[0].ID
 
 	m := &Meta{
-		IGDBID:      1064,
+		RAWGID:      1064,
 		NameCN:      "战神",
 		Summary:     "奎托斯再度踏上北欧神话之旅。",
 		ReleaseDate: "2018-04-20",
@@ -82,7 +125,7 @@ func TestSavePackageAndMetadata(t *testing.T) {
 		Genres:      []string{"Action", "Adventure"},
 		Rating:      92.5,
 		Source:      "gamelist",
-		Sources:     map[string]string{"summary": "gamelist", "developer": "igdb"},
+		Sources:     map[string]string{"summary": "gamelist", "developer": "rawg"},
 		Cover:       "https://images.example.com/cover.jpg",
 		Hero:        "https://images.example.com/hero.jpg",
 		Screenshots: []string{"https://images.example.com/s1.jpg", "https://images.example.com/s2.jpg"},
@@ -95,7 +138,7 @@ func TestSavePackageAndMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMeta 失败: %v", err)
 	}
-	if got.NameCN != "战神" || got.IGDBID != 1064 {
+	if got.NameCN != "战神" || got.RAWGID != 1064 {
 		t.Errorf("GetMeta 结果不正确: %+v", got)
 	}
 	if len(got.Genres) != 2 || got.Genres[1] != "Adventure" {
@@ -104,7 +147,7 @@ func TestSavePackageAndMetadata(t *testing.T) {
 	if len(got.Screenshots) != 2 {
 		t.Errorf("Screenshots 反序列化失败: %v", got.Screenshots)
 	}
-	if got.Sources["developer"] != "igdb" {
+	if got.Sources["developer"] != "rawg" {
 		t.Errorf("Sources 反序列化失败: %v", got.Sources)
 	}
 	if got.Rating != 92.5 {
@@ -141,7 +184,7 @@ func TestClearMetadata(t *testing.T) {
 	games, _ := st.GetGames("")
 	id := games[0].ID
 
-	if err := st.UpdateMetadata(id, &Meta{IGDBID: 1, Summary: "s", Cover: "c"}); err != nil {
+	if err := st.UpdateMetadata(id, &Meta{RAWGID: 1, Summary: "s", Cover: "c"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.ClearMetadata(id); err != nil {
@@ -182,7 +225,7 @@ func TestListMetaTargets(t *testing.T) {
 			games, _ := st.GetGames("")
 			for _, g := range games {
 				if g.Title == s.title {
-					if err := st.UpdateMetadata(g.ID, &Meta{Source: "igdb", Summary: "x"}); err != nil {
+					if err := st.UpdateMetadata(g.ID, &Meta{Source: "rawg", Summary: "x"}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -234,7 +277,7 @@ func TestCountMeta(t *testing.T) {
 	}
 	games, _ := st.GetGames("")
 	if err := st.UpdateMetadata(games[0].ID, &Meta{
-		Source: "igdb", Summary: "s", IGDBID: 5, Cover: "c",
+		Source: "rawg", Summary: "s", RAWGID: 5, Cover: "c",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +287,7 @@ func TestCountMeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stats.Total != 1 || stats.Scraped != 1 || stats.WithSummary != 1 ||
-		stats.WithIGDBID != 1 || stats.WithArtwork != 1 {
+		stats.WithRAWGID != 1 || stats.WithArtwork != 1 {
 		t.Errorf("统计不正确: %+v", stats)
 	}
 }
@@ -299,7 +342,7 @@ func TestMigrateFromLegacySchema(t *testing.T) {
 	}
 
 	// 元数据列已补齐且可写
-	if err := st.UpdateMetadata(games[0].ID, &Meta{Summary: "ok", Source: "igdb"}); err != nil {
+	if err := st.UpdateMetadata(games[0].ID, &Meta{Summary: "ok", Source: "rawg"}); err != nil {
 		t.Fatalf("升级后写入元数据失败: %v", err)
 	}
 	got, err := st.GetMeta(games[0].ID)

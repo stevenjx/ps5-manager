@@ -47,17 +47,15 @@ func (h *ServerHandler) handleMetadataStatus(w http.ResponseWriter, _ *http.Requ
 // ---------- 设置 ----------
 
 type metadataSettingsRequest struct {
-	Enabled          *bool    `json:"enabled"`
-	IGDBClientID     *string  `json:"igdb_client_id"`
-	IGDBClientSecret *string  `json:"igdb_client_secret"`
-	SteamGridDBKey   *string  `json:"sgdb_api_key"`
-	HasheousEnabled  *bool    `json:"hasheous_enabled"`
-	PlaymatchEnabled *bool    `json:"playmatch_enabled"`
-	TitleDBEnabled   *bool    `json:"titledb_enabled"`
-	BangumiEnabled   *bool    `json:"bangumi_enabled"`
-	Language         []string `json:"language"`
-	Region           []string `json:"region"`
-	Concurrency      *int     `json:"concurrency"`
+	Enabled         *bool    `json:"enabled"`
+	RAWGAPIKey      *string  `json:"rawg_api_key"`
+	SteamGridDBKey  *string  `json:"sgdb_api_key"`
+	HasheousEnabled *bool    `json:"hasheous_enabled"`
+	TitleDBEnabled  *bool    `json:"titledb_enabled"`
+	BangumiEnabled  *bool    `json:"bangumi_enabled"`
+	Language        []string `json:"language"`
+	Region          []string `json:"region"`
+	Concurrency     *int     `json:"concurrency"`
 }
 
 // handleMetadataSettings 读写元数据刮削配置。
@@ -82,10 +80,6 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 		if v, err := h.store.GetSetting("meta_hasheous_enabled"); err == nil && v != "" {
 			hasheous = v == "1" || strings.EqualFold(v, "true")
 		}
-		playmatch := cfg.PlaymatchEnabled
-		if v, err := h.store.GetSetting("meta_playmatch_enabled"); err == nil && v != "" {
-			playmatch = v == "1" || strings.EqualFold(v, "true")
-		}
 		titledb := cfg.TitleDBEnabled
 		if v, err := h.store.GetSetting("meta_titledb_enabled"); err == nil && v != "" {
 			titledb = v == "1" || strings.EqualFold(v, "true")
@@ -96,21 +90,19 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"enabled":           enabled,
-			"hasheous_enabled":  hasheous,
-			"playmatch_enabled": playmatch,
-			"titledb_enabled":   titledb,
-			"bangumi_enabled":   bangumi,
-			"igdb_client_id":    cfg.IGDBClientID,
-			"igdb_secret_mask":  meta.Mask(cfg.IGDBClientSecret),
-			"sgdb_key_mask":     meta.Mask(cfg.SteamGridDBKey),
-			"igdb_configured":   cfg.HasIGDB(),
-			"sgdb_configured":   cfg.HasSGDB(),
-			"chinese_sources":   []string{"gamelist", "titledb", "bangumi"},
-			"language":          cfg.Language,
-			"region":            cfg.Region,
-			"concurrency":       cfg.Concurrency,
-			"hash_platforms":    []string{"ps3"},
+			"enabled":          enabled,
+			"hasheous_enabled": hasheous,
+			"titledb_enabled":  titledb,
+			"bangumi_enabled":  bangumi,
+			"rawg_key_mask":    meta.Mask(cfg.RAWGAPIKey),
+			"sgdb_key_mask":    meta.Mask(cfg.SteamGridDBKey),
+			"rawg_configured":  cfg.HasRAWG(),
+			"sgdb_configured":  cfg.HasSGDB(),
+			"chinese_sources":  []string{"gamelist", "titledb", "bangumi"},
+			"language":         cfg.Language,
+			"region":           cfg.Region,
+			"concurrency":      cfg.Concurrency,
+			"hash_platforms":   []string{"ps3"},
 		})
 		return
 
@@ -127,9 +119,6 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 		if req.HasheousEnabled != nil {
 			_ = h.store.SetSetting("meta_hasheous_enabled", boolSetting(*req.HasheousEnabled))
 		}
-		if req.PlaymatchEnabled != nil {
-			_ = h.store.SetSetting("meta_playmatch_enabled", boolSetting(*req.PlaymatchEnabled))
-		}
 		if req.TitleDBEnabled != nil {
 			_ = h.store.SetSetting("meta_titledb_enabled", boolSetting(*req.TitleDBEnabled))
 		}
@@ -137,11 +126,8 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 			_ = h.store.SetSetting("meta_bangumi_enabled", boolSetting(*req.BangumiEnabled))
 		}
 		// 密钥：留空表示不修改，避免前端回显脱敏值把密钥写坏
-		if v := strings.TrimSpace(derefString(req.IGDBClientID)); v != "" {
-			_ = h.store.SetSetting(meta.SettingIGDBClientID, v)
-		}
-		if v := strings.TrimSpace(derefString(req.IGDBClientSecret)); v != "" && !isMasked(v) {
-			_ = h.store.SetSetting(meta.SettingIGDBClientSecret, v)
+		if v := strings.TrimSpace(derefString(req.RAWGAPIKey)); v != "" && !isMasked(v) {
+			_ = h.store.SetSetting(meta.SettingRAWGAPIKey, v)
 		}
 		if v := strings.TrimSpace(derefString(req.SteamGridDBKey)); v != "" && !isMasked(v) {
 			_ = h.store.SetSetting(meta.SettingSGDBAPIKey, v)
@@ -179,7 +165,6 @@ func BuildPipeline(st *store.Store, configDir string) *meta.Pipeline {
 	}
 	readBool("meta_enabled", &cfg.Enabled)
 	readBool("meta_hasheous_enabled", &cfg.HasheousEnabled)
-	readBool("meta_playmatch_enabled", &cfg.PlaymatchEnabled)
 	readBool("meta_titledb_enabled", &cfg.TitleDBEnabled)
 	readBool("meta_bangumi_enabled", &cfg.BangumiEnabled)
 

@@ -119,7 +119,7 @@ func TestBangumi_PrefersMostCollectedOnTie(t *testing.T) {
 		t.Errorf("Source = %q", res.Source)
 	}
 	if res.Title != "" {
-		t.Errorf("Title 应留空交给 IGDB/文件解析，得到 %q", res.Title)
+		t.Errorf("Title 应留空交给 RAWG/文件解析，得到 %q", res.Title)
 	}
 	if res.Artwork.Cover != "https://lain.bgm.tv/pic/cover/l/new.jpg" {
 		t.Errorf("Cover = %q", res.Artwork.Cover)
@@ -248,7 +248,7 @@ func TestToSimplified(t *testing.T) {
 }
 
 func TestNormalizeCJKName_KeepsChinese(t *testing.T) {
-	// 关键回归：中文不能被剔成空串（igdb.go 的 normalizeName 会这么做）
+	// 关键回归：中文不能被剔成空串（types.go 的 normalizeName 会这么做）
 	if got := normalizeCJKName("最后生还者"); got != "最后生还者" {
 		t.Errorf("中文名被破坏: %q", got)
 	}
@@ -261,8 +261,8 @@ func TestNormalizeCJKName_KeepsChinese(t *testing.T) {
 }
 
 func TestPipeline_ChineseSourceOrder(t *testing.T) {
-	// 中文源（gamelist / titledb / bangumi）必须排在 IGDB 之前：
-	// 有中文简介时不得被 IGDB 的英文简介顶替。
+	// 中文源（gamelist / titledb / bangumi）必须排在 RAWG 之前：
+	// 有中文简介时不得被 RAWG 的英文简介顶替。
 	p := NewPipeline(DefaultConfig(), t.TempDir())
 
 	prio, ok := p.Status()["priority"].([]string)
@@ -273,14 +273,14 @@ func TestPipeline_ChineseSourceOrder(t *testing.T) {
 	for i, name := range prio {
 		idx[name] = i
 	}
-	for _, name := range []string{"gamelist", "titledb", "bangumi", "igdb", "sgdb"} {
+	for _, name := range []string{"gamelist", "titledb", "bangumi", "rawg", "sgdb"} {
 		if _, ok := idx[name]; !ok {
 			t.Fatalf("priority 缺少 %q，实际为 %v", name, prio)
 		}
 	}
 	for _, name := range []string{"gamelist", "bangumi", "titledb"} {
-		if idx[name] > idx["igdb"] {
-			t.Errorf("中文源 %s 应排在 igdb 之前，实际顺序 %v", name, prio)
+		if idx[name] > idx["rawg"] {
+			t.Errorf("中文源 %s 应排在 rawg 之前，实际顺序 %v", name, prio)
 		}
 	}
 	if idx["gamelist"] > idx["bangumi"] {

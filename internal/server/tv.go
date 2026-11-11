@@ -98,7 +98,7 @@ type tvPage struct {
 // buildTVMedia 组装详情页媒体画廊：官方截图在前，宣传视频在后。
 //
 // 一张截图都没有时用 Hero / 封面兜底，保证画廊不会空白——
-// 这一点对「没配 IGDB Key」的用户尤其重要（他们拿不到官方截图）。
+// 这一点对「没配 RAWG Key」的用户尤其重要（他们拿不到官方截图）。
 func buildTVMedia(base *store.Package, m *store.Meta) []tvMedia {
 	out := make([]tvMedia, 0, 12)
 

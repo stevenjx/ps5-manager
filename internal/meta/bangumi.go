@@ -12,7 +12,7 @@ import (
 
 // Bangumi（番组计划 bgm.tv）中文游戏元数据客户端。
 //
-// 定位：**免 API Key 的中文元数据源**，用来补上「没有 IGDB 凭证时中文简介缺失」的短板。
+// 定位：**免 API Key 的中文元数据源**，用来补上「没有 RAWG 凭证时中文简介缺失」的短板。
 // 官方 API 文档：https://github.com/bangumi/api
 //   - 检索：POST /v0/search/subjects  body {"keyword": "...", "filter": {"type": [4]}}
 //     （type=4 为「游戏」条目类型）
@@ -237,8 +237,8 @@ func bangumiScore(s bangumiSubject, kw string) float64 {
 
 // toResult 把 Bangumi 条目转换为统一结果。
 //
-// 注意：这里**不写 Title**（官方原名交给 IGDB / 文件解析），只填中文相关字段；
-// 封面也仅作为兜底，由流水线在 IGDB / SteamGridDB 均无封面时才采用。
+// 注意：这里**不写 Title**（官方原名交给 RAWG / 文件解析），只填中文相关字段；
+// 封面也仅作为兜底，由流水线在 RAWG / SteamGridDB 均无封面时才采用。
 func (s *bangumiSubject) toResult() *Result {
 	r := newResult()
 	r.Source = SourceBangumi
@@ -346,7 +346,7 @@ func bangumiInfoValue(raw json.RawMessage) string {
 
 // normalizeCJKName 归一化名称：小写、去掉空格与常见标点，便于比较。
 //
-// 与 igdb.go 的 normalizeName 不同：这里**保留中日韩字符**，
+// 与 types.go 的 normalizeName 不同：这里**保留中日韩字符**，
 // 因为中文游戏名（如「最后生还者」）一旦被 [^a-z0-9] 规则剔除就什么都不剩了。
 func normalizeCJKName(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))

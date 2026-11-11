@@ -34,12 +34,11 @@ ENV EXTERNAL_IP=127.0.0.1
 # ENV SWITCH_DIR=/packages/Switch
 
 # 元数据刮削：以下默认值均为「免 Key」数据源，无需任何 API Key 即可工作。
-# IGDB_CLIENT_ID / IGDB_CLIENT_SECRET / STEAMGRIDDB_API_KEY 为可选增强，
+# RAWG_API_KEY / STEAMGRIDDB_API_KEY 为可选增强，
 # 请通过 .env 或 docker-compose 的 environment 注入，切勿写进镜像。
 ENV METADATA_ENABLED=true
 ENV BANGUMI_ENABLED=true
 ENV HASHEOUS_API_ENABLED=true
-ENV PLAYMATCH_API_ENABLED=true
 ENV SWITCH_TITLEDB_ENABLED=true
 ENV METADATA_LANGUAGE=zh,en
 ENV METADATA_REGION=cn,us,eu,jp,wor

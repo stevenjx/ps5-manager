@@ -10,8 +10,7 @@ import (
 
 // 默认外部服务地址（与 RomM 官方默认值一致）
 const (
-	DefaultHasheousURL  = "https://hasheous.org/api/v1"
-	DefaultPlaymatchURL = "https://playmatch.retrorealm.dev/api/v2"
+	DefaultHasheousURL = "https://hasheous.org/api/v1"
 	// DefaultSwitchTitleDBURL 来自 RomM backend/tasks/scheduled/update_switch_titledb.py
 	DefaultSwitchTitleDBURL = "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json"
 	// DefaultBangumiURL 番组计划（bgm.tv）官方 API，免 Key，提供中文简介
@@ -26,18 +25,17 @@ type Config struct {
 	// Enabled 是否启用在线刮削（关闭后仅使用本地 gamelist.xml）
 	Enabled bool
 
-	// IGDB 凭证（Twitch 应用）
-	IGDBClientID     string
-	IGDBClientSecret string
+	// RAWG Database API 凭证（https://rawg.io/apidocs）
+	RAWGAPIKey string
+	// RAWGURL RAWG API 基址（可覆盖，便于自建或测试）
+	RAWGURL string
 
 	// SteamGridDB 凭证
 	SteamGridDBKey string
 
-	// 哈希匹配源开关（均免 API Key）
-	HasheousEnabled  bool
-	PlaymatchEnabled bool
-	HasheousURL      string
-	PlaymatchURL     string
+	// 哈希匹配源开关（免 API Key）
+	HasheousEnabled bool
+	HasheousURL     string
 
 	// SwitchTitleDBURLs 按顺序尝试的 TitleDB 数据源。
 	// 可把中文源（CN.zh.json）放前面，让 Switch 优先拿到中文名称与简介。
@@ -48,7 +46,7 @@ type Config struct {
 
 	// BangumiEnabled 是否启用 Bangumi（bgm.tv）中文元数据源。
 	// 免 API Key，提供简体中文名 / 中文简介 / 发售日 / 开发商 / 发行商 / 评分，
-	// 是无 IGDB 凭证时获取中文简介的主要途径，默认开启。
+	// 是无 RAWG 凭证时获取中文简介的主要途径，默认开启。
 	BangumiEnabled bool
 
 	// BangumiURL Bangumi API 基址（可覆盖，便于自建或测试）
@@ -78,11 +76,10 @@ func DefaultConfig() Config {
 	return Config{
 		Enabled:           true,
 		HasheousEnabled:   true,
-		PlaymatchEnabled:  true,
 		TitleDBEnabled:    true,
 		BangumiEnabled:    true,
 		HasheousURL:       DefaultHasheousURL,
-		PlaymatchURL:      DefaultPlaymatchURL,
+		RAWGURL:           DefaultRAWGURL,
 		BangumiURL:        DefaultBangumiURL,
 		SwitchTitleDBURLs: []string{DefaultSwitchTitleDBURL},
 		Language:          []string{"zh", "en"},
@@ -101,11 +98,9 @@ func ConfigFromEnv() Config {
 	c := DefaultConfig()
 
 	c.Enabled = envBool("METADATA_ENABLED", c.Enabled)
-	c.IGDBClientID = os.Getenv("IGDB_CLIENT_ID")
-	c.IGDBClientSecret = os.Getenv("IGDB_CLIENT_SECRET")
+	c.RAWGAPIKey = os.Getenv("RAWG_API_KEY")
 	c.SteamGridDBKey = os.Getenv("STEAMGRIDDB_API_KEY")
 	c.HasheousEnabled = envBool("HASHEOUS_API_ENABLED", c.HasheousEnabled)
-	c.PlaymatchEnabled = envBool("PLAYMATCH_API_ENABLED", c.PlaymatchEnabled)
 	c.TitleDBEnabled = envBool("SWITCH_TITLEDB_ENABLED", c.TitleDBEnabled)
 	c.BangumiEnabled = envBool("BANGUMI_ENABLED", c.BangumiEnabled)
 
@@ -115,8 +110,8 @@ func ConfigFromEnv() Config {
 	if v := strings.TrimSpace(os.Getenv("HASHEOUS_API_URL")); v != "" {
 		c.HasheousURL = strings.TrimRight(v, "/")
 	}
-	if v := strings.TrimSpace(os.Getenv("PLAYMATCH_API_URL")); v != "" {
-		c.PlaymatchURL = strings.TrimRight(v, "/")
+	if v := strings.TrimSpace(os.Getenv("RAWG_API_URL")); v != "" {
+		c.RAWGURL = strings.TrimRight(v, "/")
 	}
 	if v := envList("SWITCH_TITLEDB_URLS"); len(v) > 0 {
 		c.SwitchTitleDBURLs = v
@@ -155,9 +150,8 @@ type SettingsReader interface {
 
 // settings 表中的键名
 const (
-	SettingIGDBClientID     = "igdb_client_id"
-	SettingIGDBClientSecret = "igdb_client_secret"
-	SettingSGDBAPIKey       = "sgdb_api_key"
+	SettingRAWGAPIKey = "rawg_api_key"
+	SettingSGDBAPIKey = "sgdb_api_key"
 )
 
 // Resolve 用 settings 表补齐环境变量中缺失的凭证。
@@ -176,15 +170,14 @@ func (c Config) Resolve(sr SettingsReader) Config {
 		}
 		return strings.TrimSpace(v)
 	}
-	c.IGDBClientID = fromSettings(SettingIGDBClientID, c.IGDBClientID)
-	c.IGDBClientSecret = fromSettings(SettingIGDBClientSecret, c.IGDBClientSecret)
+	c.RAWGAPIKey = fromSettings(SettingRAWGAPIKey, c.RAWGAPIKey)
 	c.SteamGridDBKey = fromSettings(SettingSGDBAPIKey, c.SteamGridDBKey)
 	return c
 }
 
-// HasIGDB 是否具备 IGDB 凭证
-func (c Config) HasIGDB() bool {
-	return c.IGDBClientID != "" && c.IGDBClientSecret != ""
+// HasRAWG 是否具备 RAWG 凭证
+func (c Config) HasRAWG() bool {
+	return strings.TrimSpace(c.RAWGAPIKey) != ""
 }
 
 // HasSGDB 是否具备 SteamGridDB 凭证

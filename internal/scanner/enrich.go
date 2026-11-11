@@ -282,9 +282,9 @@ func buildTarget(t store.MetaTarget) meta.Target {
 		name = ""
 	}
 
-	// (igdb-xxxx) 内联标签：命中后直接按 ID 精确获取，跳过名称搜索
+	// (rawg-xxxx) 内联标签：命中后直接按 ID 精确获取，跳过名称搜索
 	var providerID int64
-	if strings.EqualFold(parsed.ProviderTag, "igdb") && parsed.ProviderID != "" {
+	if strings.EqualFold(parsed.ProviderTag, "rawg") && parsed.ProviderID != "" {
 		if id, err := strconv.ParseInt(parsed.ProviderID, 10, 64); err == nil {
 			providerID = id
 		}
@@ -298,16 +298,11 @@ func buildTarget(t store.MetaTarget) meta.Target {
 	}
 
 	return meta.Target{
-		GameID:     t.ID,
 		Platform:   platform,
 		TitleID:    titleID,
-		ContentID:  t.ContentID,
 		FilePath:   t.FilePath,
 		GameName:   name,
-		Regions:    parsed.Regions,
-		Languages:  parsed.Languages,
 		ProviderID: providerID,
-		FileSize:   t.FileSize,
 	}
 }
 
@@ -340,7 +335,7 @@ func (s *Scanner) persistMeta(gameID int64, r *meta.Result) error {
 		return nil
 	}
 	m := &store.Meta{
-		IGDBID:      r.IGDBID,
+		RAWGID:      r.RAWGID,
 		NameCN:      r.NameCN,
 		Summary:     r.Summary,
 		ReleaseDate: r.ReleaseDate,

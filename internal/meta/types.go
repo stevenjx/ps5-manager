@@ -1,17 +1,17 @@
 // Package meta 实现多平台元数据刮削：按「首个匹配成功即采用」的回退流水线，
-// 依次尝试 本地 gamelist.xml（中文）→ Switch TitleDB → 哈希匹配（Hasheous/Playmatch）
-// → IGDB（官方英文兜底）→ SteamGridDB（高清素材补齐）。
+// 依次尝试 本地 gamelist.xml（中文）→ Switch TitleDB → 哈希匹配（Hasheous）
+// → RAWG（官方英文兜底）→ SteamGridDB（高清素材补齐）。
 //
 // 所有外部接口的 URL、路径、参数与字段名均来自各服务的官方规范，未做猜测：
-//   - IGDB      : api-docs.igdb.com（games 字段见 igdb.go 注释）
+//   - RAWG      : https://api.rawg.io/docs（games 字段见 rawg.go 注释）
 //   - SteamGridDB: https://www.steamgriddb.com/static/openapi.yml
 //   - Hasheous  : RomM backend/handler/metadata/hasheous_handler.py -> /Lookup/ByHash
-//   - Playmatch : RomM backend/handler/metadata/playmatch_handler.py -> /identify/ids
 //   - TitleDB   : RomM backend/tasks/scheduled/update_switch_titledb.py
 //     （数据源 https://github.com/blawar/titledb）
 package meta
 
 import (
+	"regexp"
 	"strings"
 )
 
@@ -23,8 +23,7 @@ const (
 	SourceTitleDB   Source = "titledb"   // Switch TitleDB（官方 eShop 数据）
 	SourceBangumi   Source = "bangumi"   // Bangumi 番组计划（免 Key 中文元数据）
 	SourceHasheous  Source = "hasheous"  // Hasheous 哈希匹配（免 Key）
-	SourcePlaymatch Source = "playmatch" // Playmatch 哈希匹配（免 Key）
-	SourceIGDB      Source = "igdb"      // IGDB 官方元数据
+	SourceRAWG      Source = "rawg"      // RAWG Database API 元数据
 	SourceSGDB      Source = "sgdb"      // SteamGridDB 高清素材
 	SourceOverdrive Source = "overdrive" // Overdrive 本地离线元数据（config/overdrive_games）
 )
@@ -68,8 +67,8 @@ type Result struct {
 	Developer   string   `json:"developer"`    // 开发商
 	Publisher   string   `json:"publisher"`    // 发行商
 	Genres      []string `json:"genres"`       // 类型
-	Rating      float64  `json:"rating"`       // 评分（IGDB rating，0-100）
-	IGDBID      int64    `json:"igdb_id"`      // IGDB 游戏 ID
+	Rating      float64  `json:"rating"`       // 评分（统一换算为 0-100）
+	RAWGID      int64    `json:"rawg_id"`      // RAWG 游戏 ID
 	Artwork     Artwork  `json:"artwork"`
 
 	// Sources 记录每个字段最终由哪个源提供，便于在 UI 上说明数据出处
@@ -134,8 +133,8 @@ func (r *Result) Merge(other *Result) {
 		r.Rating = other.Rating
 		r.Sources[FieldRating] = other.Source
 	}
-	if r.IGDBID == 0 && other.IGDBID > 0 {
-		r.IGDBID = other.IGDBID
+	if r.RAWGID == 0 && other.RAWGID > 0 {
+		r.RAWGID = other.RAWGID
 	}
 	if r.Source == "" {
 		r.Source = other.Source
@@ -145,33 +144,35 @@ func (r *Result) Merge(other *Result) {
 // IsEmpty 是否什么都没刮到
 func (r *Result) IsEmpty() bool {
 	return r.Title == "" && r.NameCN == "" && r.Summary == "" &&
-		r.Artwork.Cover == "" && r.IGDBID == 0 && r.ReleaseDate == ""
+		r.Artwork.Cover == "" && r.RAWGID == 0 && r.ReleaseDate == ""
+}
+
+// ---------- 名称归一化（多个 provider 共用） ----------
+
+var nonAlnumRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+// normalizeName 归一化名称用于比较（小写、去标点、压空白）。
+// 注意：该函数会剔除非 ASCII 字符，中文名请用 ToSimplified / bangumi 的专用比较。
+func normalizeName(s string) string {
+	s = strings.ToLower(s)
+	s = nonAlnumRe.ReplaceAllString(s, " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // ---------- 目标平台与哈希策略 ----------
 
 // Target 一个待刮削目标（由 scanner 组装）
 type Target struct {
-	// GameID 数据库记录 ID
-	GameID int64
 	// Platform 平台 slug：ps3 / ps4 / ps5 / switch
 	Platform string
 	// TitleID PS 平台的 TitleID / ContentID 前缀，或 Switch 的 16 位 TitleID
 	TitleID string
-	// ContentID PS 平台完整 ContentID
-	ContentID string
 	// FilePath 本地文件路径
 	FilePath string
 	// GameName 由命名规范解析出的游戏名（用于在线搜索）
 	GameName string
-	// Regions 由文件名解析出的地区码（小写）
-	Regions []string
-	// Languages 由文件名解析出的语言码
-	Languages []string
-	// ProviderID 内联 (igdb-xxxx) 标签提供的 ID；0 表示无
+	// ProviderID 内联 (rawg-xxxx) 标签提供的 ID；0 表示无
 	ProviderID int64
-	// FileSize 文件字节数（供哈希匹配源判断）
-	FileSize int64
 }
 
 // hashAllowedPlatforms 允许执行全文件哈希的平台白名单。
@@ -179,7 +180,7 @@ type Target struct {
 // 严格约束：PS4 / PS5 的 PKG 体积巨大，**严禁**做全文件哈希；
 // Switch 的 NSP/XCI 同理（RomM 5.4.0 的 NON_HASHABLE_PLATFORMS 也包含它们）。
 // 因此这里只允许 PS3（标准 Redump 镜像），其余平台一律走
-// 「规范化文件名 + (igdb-xxxx) 语义化标签」纯文件名匹配。
+// 「规范化文件名 + (rawg-xxxx) 语义化标签」纯文件名匹配。
 var hashAllowedPlatforms = map[string]bool{
 	"ps3": true,
 }

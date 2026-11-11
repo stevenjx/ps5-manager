@@ -62,18 +62,6 @@ func postJSON(ctx context.Context, c *http.Client, rawURL string, headers map[st
 	return doJSON(c, req, headers, out)
 }
 
-// postRaw 发起 POST，body 为原始文本（用于 IGDB 的 Apicalypse 查询语法）
-func postRaw(ctx context.Context, c *http.Client, rawURL, contentType, body string, headers map[string]string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, strings.NewReader(body))
-	if err != nil {
-		return err
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	return doJSON(c, req, headers, out)
-}
-
 func doJSON(c *http.Client, req *http.Request, headers map[string]string, out any) error {
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Accept", "application/json")

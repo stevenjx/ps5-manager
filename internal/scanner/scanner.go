@@ -183,7 +183,7 @@ func (s *Scanner) handlePKG(path string) {
 //
 // PS3 镜像不做容器内解析（UDF/ISO9660 解析代价高且收益有限），
 // 改为「规范化文件名 + 序列号」入库；后续由元数据流水线用
-// 哈希匹配（Hasheous/Playmatch，仅 PS3 允许）精确关联 IGDB ID。
+// 哈希匹配（Hasheous，仅 PS3 允许）精确关联官方名称。
 func (s *Scanner) handlePS3ISO(path string) {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -319,7 +319,7 @@ func pathUnderAny(filePath string, roots []string) bool {
 }
 
 // FetchMissingCovers 为所有「尚无本地封面」的游戏自动抓取封面：
-//  1. 优先使用元数据刮削已拿到的高清素材地址（IGDB / SteamGridDB / Switch TitleDB / 本地 gamelist）
+//  1. 优先使用元数据刮削已拿到的高清素材地址（RAWG / SteamGridDB / Switch TitleDB / 本地 gamelist）
 //  2. PlayStation：回退 PS Store 官方竖版封面（2:3）
 //  3. Nintendo Switch：回退 tinfoil.media 官方方形图标
 func (s *Scanner) FetchMissingCovers(ctx context.Context) {
