@@ -460,7 +460,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   backdrop-filter: blur(0.3rem);
 }
 .card .badge.is-ps5 { background: rgba(0, 112, 209, 0.92); }
-.badge.is-score { background: var(--fg); color: #000; }
 
 .card-heart {
   position: absolute; right: 0.5rem; top: 0.5rem;
@@ -698,9 +697,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 }
 @keyframes toastIn { from { opacity: 0; transform: translateY(0.75rem); } to { opacity: 1; transform: none; } }
 
-/* ---------- 手柄提示 ---------- */
-.pad-tip.is-hidden { opacity: 0; pointer-events: none; }
-
 /* ---------- 抽屉（筛选） ---------- */
 .drawer-scrim {
   position: fixed; inset: 0; z-index: 30;
@@ -758,11 +754,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .pkg.is-focused { box-shadow: 0 0 0 0.16rem #ffffff, 0 0 1.6rem rgba(255,255,255,.28); }
 .chip.is-focused { box-shadow: 0 0 0 0.16rem #ffffff, 0 0 1.6rem rgba(255,255,255,.28); }
 .btn.is-focused { box-shadow: 0 0 0 0.16rem #ffffff, 0 0 2.2rem rgba(255,255,255,.45); }
-
-/* 详情页截图条 */
-.shots::-webkit-scrollbar { height: 0; }
-/* 顶部「管理界面」入口 */
-.manage-link:hover { color: var(--fg); border-color: rgba(255, 255, 255, 0.4); }
 
 /* 聚焦卡片滚动到视口时，预留标题与提示条的空间，避免贴边遮挡 */
 .card { scroll-margin-top: 6.5rem; scroll-margin-bottom: 3rem; }

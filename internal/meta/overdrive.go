@@ -290,13 +290,6 @@ func WarmOverdriveGames(configDir string) {
 	loadOverdriveIndex(configDir)
 }
 
-// ReloadOverdriveGames 丢弃缓存，下一次查询重新扫描目录。
-func ReloadOverdriveGames(configDir string) {
-	odIndexMu.Lock()
-	delete(odIndexes, configDir)
-	odIndexMu.Unlock()
-}
-
 // stale 判断目录是否在索引建立后被改动（节流到每 10 秒一次）。
 func (idx *odNameIndex) stale(configDir string) bool {
 	now := time.Now().Unix()

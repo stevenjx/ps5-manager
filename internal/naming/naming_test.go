@@ -107,11 +107,11 @@ func TestParseFileName_LanguageFullNames(t *testing.T) {
 }
 
 func TestParseFileName_InlineProviderTag(t *testing.T) {
-	p := ParseFileName("Metal Gear Solid 4 (USA) (igdb-1064).iso")
-	if p.ProviderTag != "igdb" || p.ProviderID != "1064" {
-		t.Errorf("ProviderTag/ID = %q/%q, 期望 igdb/1064", p.ProviderTag, p.ProviderID)
+	p := ParseFileName("Metal Gear Solid 4 (USA) (rawg-1064).iso")
+	if p.ProviderTag != "rawg" || p.ProviderID != "1064" {
+		t.Errorf("ProviderTag/ID = %q/%q, 期望 rawg/1064", p.ProviderTag, p.ProviderID)
 	}
-	if p.ProviderRef() != "igdb:1064" {
+	if p.ProviderRef() != "rawg:1064" {
 		t.Errorf("ProviderRef = %q", p.ProviderRef())
 	}
 	if p.Name != "Metal Gear Solid 4" {
@@ -230,81 +230,6 @@ func TestCategoryFromDir(t *testing.T) {
 		if got := CategoryFromDir(in); got != want {
 			t.Errorf("CategoryFromDir(%q) = %q, 期望 %q", in, got, want)
 		}
-	}
-}
-
-// ---------- 库结构 ----------
-
-func TestDetectLayout_SwitchMultiFile(t *testing.T) {
-	l := DetectLayout(
-		"/library",
-		"/library/roms/switch/The Legend of Zelda [0100F2C0115B6000]/dlc/zelda_dlc.nsp",
-		"",
-	)
-	if l.Platform != PlatformSwitch {
-		t.Errorf("Platform = %q, 期望 switch", l.Platform)
-	}
-	if l.Category != CategoryDLC {
-		t.Errorf("Category = %q, 期望 dlc", l.Category)
-	}
-	if !l.IsMultiFile {
-		t.Error("IsMultiFile 应为 true")
-	}
-	if l.GameName == "" {
-		t.Error("GameName 不应为空")
-	}
-}
-
-func TestDetectLayout_PS5Update(t *testing.T) {
-	l := DetectLayout(
-		"/packages/ps5",
-		"/packages/ps5/God of War (2018) (USA)/update/CUSA07408 - God of War [v01.33].pkg",
-		PlatformPS5,
-	)
-	if l.Platform != PlatformPS5 {
-		t.Errorf("Platform = %q, 期望 ps5", l.Platform)
-	}
-	if l.Category != CategoryUpdate {
-		t.Errorf("Category = %q, 期望 update", l.Category)
-	}
-}
-
-func TestDetectLayout_SingleFileGame(t *testing.T) {
-	// 扫描根本身就是平台目录
-	l := DetectLayout(
-		"/library/roms/ps3",
-		"/library/roms/ps3/Demon's Souls (Europe) [BLES00932].iso",
-		"",
-	)
-	if l.Platform != PlatformPS3 {
-		t.Errorf("Platform = %q, 期望 ps3（应能从扫描根目录名推断）", l.Platform)
-	}
-	if l.IsMultiFile {
-		t.Error("单文件游戏 IsMultiFile 应为 false")
-	}
-	if l.Category != CategoryGame {
-		t.Errorf("Category = %q, 期望 game", l.Category)
-	}
-	if l.GameName != "Demon's Souls" {
-		t.Errorf("GameName = %q, 期望 %q", l.GameName, "Demon's Souls")
-	}
-}
-
-func TestDetectLayout_PS3CategoryLevelOption(t *testing.T) {
-	// 默认模板 roms/{platform}/{game}：Redump 是游戏文件夹
-	l := DetectLayout("/library", "/library/roms/ps3/Redump/Game (USA).iso", "")
-	if l.GameName != "Redump" {
-		t.Errorf("默认模板下 GameName = %q, 期望 Redump", l.GameName)
-	}
-
-	// 声明了 ps3: roms/{platform}/{category}/{game} 时，Redump 是分类层
-	l = DetectLayoutWith("/library", "/library/roms/ps3/Redump/Game (USA).iso",
-		LayoutOptions{CategoryLevel: true})
-	if l.GameName != "Game" {
-		t.Errorf("{category} 层级下 GameName = %q, 期望 Game", l.GameName)
-	}
-	if l.Platform != PlatformPS3 {
-		t.Errorf("Platform = %q, 期望 ps3", l.Platform)
 	}
 }
 

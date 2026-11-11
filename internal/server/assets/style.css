@@ -699,8 +699,6 @@ h1, h2, h3, h4, p { margin: 0; }
   padding-right: 4px;
 }
 
-.modal-footer .actions { display: flex; gap: 8px; }
-
 .modal-section { margin-bottom: 16px; }
 .modal-section:last-child { margin-bottom: 0; }
 .modal-label {

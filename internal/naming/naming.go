@@ -11,7 +11,7 @@
 //   - 内联 provider 标签：docs.romm.app -> Metadata Providers -> Metadata Tags in Filenames
 //
 // 判定顺序（与 RomM parse_tags 逐步对应，顺序不可调换）：
-//  0. 内联 provider 标签 (igdb-1234)
+//  0. 内联 provider 标签 (rawg-1234)
 //  1. 地区：精确大小写匹配 REGIONS_BY_SHORTCODE      -> "U"/"J"/"NL"/"NO" 是地区
 //  2. 语言：精确大小写匹配 LANGUAGES_BY_SHORTCODE    -> "De"/"Fr"/"En" 是语言
 //  3. 翻译标签 [T+Eng] / [tr fr] / (Translation)
@@ -170,7 +170,7 @@ const TranslationTag = "Translation"
 
 // providerTags 内联强制匹配标签（docs.romm.app -> Metadata Tags in Filenames）
 var providerTags = map[string]bool{
-	"igdb": true, "moby": true, "ra": true, "ssfr": true, "launchbox": true,
+	"rawg": true, "moby": true, "ra": true, "ssfr": true, "launchbox": true,
 	"hltb": true, "steam": true, "demozoo": true, "pouet": true, "csdb": true,
 }
 
@@ -185,7 +185,7 @@ var (
 	revisionPrefixRe = regexp.MustCompile(`(?i)^rev[\s|-](.*)$`)
 	// TRANSLATION_TAG_REGEX（移植自 RomM，1=superseded 2=goodtools 3=patch 4=spaced 5=tosec）
 	translationTagRe = regexp.MustCompile(`(?i)^(?:t(?:(-)|\+)([a-z]{2,3})(.*)|t[\s_-]+([a-z]{2,3}).*|tr(?:[\s_-]+([a-z]{2,3}))?|translat(?:ed|ion))$`)
-	// 内联 provider 标签：igdb-1234
+	// 内联 provider 标签：rawg-1234
 	providerTagRe = regexp.MustCompile(`^([a-z]+)-(\d+)$`)
 	// Switch TitleID：16 位十六进制（RomM utils/switch.py TITLE_ID_BRACKET_REGEX）
 	switchTitleIDRe = regexp.MustCompile(`\[([0-9A-Fa-f]{16})\]`)
@@ -197,7 +197,7 @@ var (
 // Tag 一个文件名标签
 type Tag struct {
 	Kind  string // "region" | "language" | "version" | "revision" | "provider" | "other"
-	Value string // 规范化值（地区=shortcode；语言=ISO 码；provider="igdb:1234"）
+	Value string // 规范化值（地区=shortcode；语言=ISO 码；provider="rawg:1234"）
 	Raw   string // 原始文本
 }
 
@@ -208,14 +208,14 @@ type Parsed struct {
 	Languages     []string // 规范化语言 ISO 码（小写，去重保序）
 	Version       string   // 版本标签值（如 "1.0" / "65536"）
 	Revision      string   // 修订号（如 "v1"）
-	ProviderTag   string   // 内联 provider 名（如 "igdb"）
+	ProviderTag   string   // 内联 provider 名（如 "rawg"）
 	ProviderID    string   // 内联 provider ID（如 "1234"）
 	SwitchTitleID string   // Switch 16 位 TitleID（大写）
 	PSSerial      string   // PS3 Title ID / 序列号（如 BLES00932）
 	Tags          []Tag    // 全部标签
 }
 
-// ProviderRef 返回形如 "igdb:1234" 的引用；无则返回空串
+// ProviderRef 返回形如 "rawg:1234" 的引用；无则返回空串
 func (p Parsed) ProviderRef() string {
 	if p.ProviderTag == "" || p.ProviderID == "" {
 		return ""
@@ -494,96 +494,6 @@ func CategoryFromDir(dirName string) string {
 // IsCategoryDir 判断目录名是否为 RomM 认可的分类子目录。
 func IsCategoryDir(dirName string) bool {
 	return CategoryFromDir(dirName) != ""
-}
-
-// Layout 库结构解析结果
-type Layout struct {
-	Platform    string   // ps3 / ps4 / ps5 / switch；无法判定为空串
-	Category    string   // 规范化分类，默认 "game"
-	GameName    string   // {game} 层名称
-	IsMultiFile bool     // 是否位于游戏文件夹内（多文件游戏）
-	RelParts    []string // 相对根目录的路径分段
-}
-
-// LayoutOptions 控制库结构解析
-type LayoutOptions struct {
-	// PlatformHint 该扫描根已知的平台 slug（可为空）
-	PlatformHint string
-	// CategoryLevel 该平台是否声明了 {category} 层级，
-	// 例如 ps3: 'roms/{platform}/{category}/{game}'。
-	// 开启后「平台目录下的第一层」视为组织用分类，游戏在其下一层。
-	CategoryLevel bool
-}
-
-// DetectLayout 便捷版：不启用 {category} 层级。
-func DetectLayout(root, filePath, platformHint string) Layout {
-	return DetectLayoutWith(root, filePath, LayoutOptions{PlatformHint: platformHint})
-}
-
-// DetectLayoutWith 依据官方库结构模板 roms/{platform}/{game} 解析文件位置。
-//
-// 支持：
-//   - roms/ps5/Game Name/update/patch.pkg    （含 roms 与平台层）
-//   - ps5/Game Name/dlc/x.pkg                （以平台目录为根）
-//   - /packages/ps5/Game.pkg                 （单文件游戏直接放在平台目录）
-//   - roms/ps3/Redump/Game.iso               （CategoryLevel=true 时的 {category} 层）
-func DetectLayoutWith(root, filePath string, opt LayoutOptions) Layout {
-	l := Layout{Category: CategoryGame, Platform: opt.PlatformHint}
-
-	rel, err := filepath.Rel(root, filePath)
-	if err != nil || rel == "" || strings.HasPrefix(rel, "..") {
-		rel = filepath.Base(filePath)
-	}
-	parts := make([]string, 0, 8)
-	for _, s := range strings.Split(filepath.ToSlash(rel), "/") {
-		if s != "" && s != "." {
-			parts = append(parts, s)
-		}
-	}
-	l.RelParts = parts
-
-	i := 0
-	// 可选的 roms 前缀
-	if i < len(parts)-1 && strings.EqualFold(parts[i], "roms") {
-		i++
-	}
-	// 可选的平台目录层
-	if i < len(parts)-1 {
-		if slug := DetectPlatform(parts[i]); slug != "" {
-			l.Platform = slug
-			i++
-		}
-	}
-	// 根目录本身就是平台目录的情况（如扫描根配置为 /packages/ps5）
-	if l.Platform == "" {
-		l.Platform = DetectPlatform(filepath.Base(root))
-	}
-
-	rest := parts[i:]
-	if len(rest) == 0 {
-		return l
-	}
-
-	if opt.CategoryLevel && len(rest) >= 2 {
-		// 第一层是组织用分类，游戏在其下一层
-		rest = rest[1:]
-	}
-
-	if len(rest) == 1 {
-		l.GameName = CleanFileName(rest[0])
-		return l
-	}
-
-	l.IsMultiFile = true
-	l.GameName = CleanName(rest[0])
-	// 在游戏文件夹与文件之间寻找分类子目录
-	for _, seg := range rest[1 : len(rest)-1] {
-		if c := CategoryFromDir(seg); c != "" {
-			l.Category = c
-			break
-		}
-	}
-	return l
 }
 
 func appendUnique(dst []string, vals ...string) []string {
