@@ -235,9 +235,13 @@ type deviceView struct {
 func (h *ServerHandler) handleGetDevices(w http.ResponseWriter, r *http.Request) {
 	views := h.connectedDevices()
 
-	// 没有任何主机连过来时才退回端口扫描：扫描一次要两三秒，
-	// 而主机只要开着 NASdrive 就一定会在表里，没必要每次都等。
-	if len(views) == 0 || r.URL.Query().Get("scan") == "1" {
+	// scan=0：只报已经连过来的主机，绝不扫端口（前端定时刷新用这个，
+	// 否则每 30 秒就要对 /24 发五百多个 TCP 连接）。
+	// scan=1：强制扫一次（用户点刷新按钮）。
+	// 不带参数：没有主机连过来时才扫，兼顾首次打开页面的体验。
+	q := r.URL.Query().Get("scan")
+	passive := q == "0"
+	if !passive && (q == "1" || len(views) == 0) {
 		cidr := h.cfg.SubnetCIDR
 		if cidr == "" {
 			cidr = h.detectSubnetCIDR()

@@ -477,7 +477,8 @@ const indexHTML = `<!DOCTYPE html>
       const icon = document.getElementById('scanIcon');
       if (icon && !silent) icon.classList.add('is-spinning');
       try {
-        const res = await fetch('/api/v1/devices');
+        // 定时刷新只问「有没有主机在连」，不触发端口扫描。
+        const res = await fetch('/api/v1/devices' + (silent ? '?scan=0' : ''));
         const json = await res.json();
         const devs = json.data || [];
         select.innerHTML = '<option value="">在线设备 (' + devs.length + ')</option>';
