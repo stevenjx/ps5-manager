@@ -30,12 +30,20 @@ type fileStamp struct {
 	modTime time.Time
 }
 
+// fullWalkEvery 即使根目录 mtime 没变，也每隔这么多次轮询把整棵树走一遍兜底。
+// 根目录的 mtime 只反映「直接子项」的增删，往已有子目录里放文件不会改它。
+const fullWalkEvery = 12
+
 // Watcher 实时监测游戏目录变化
 type Watcher struct {
 	scanner  *scanner.Scanner
 	dirs     func() []string
 	interval time.Duration
 	snapshot map[string]fileStamp
+	// roots 上次全量遍历时各根目录自身的 mtime，用来挡掉大部分轮询。
+	roots map[string]fileStamp
+	// quiet 距上次全量遍历已经跳过了几次轮询。
+	quiet int
 }
 
 // New 创建监测器。dirs 为动态获取当前扫描目录的回调（支持设置变更后自动生效）。
@@ -45,6 +53,7 @@ func New(sc *scanner.Scanner, dirs func() []string, interval time.Duration) *Wat
 		dirs:     dirs,
 		interval: interval,
 		snapshot: make(map[string]fileStamp),
+		roots:    make(map[string]fileStamp),
 	}
 }
 
@@ -78,6 +87,7 @@ func (w *Watcher) Run(ctx context.Context) {
 func (w *Watcher) scan() (map[string]fileStamp, []string) {
 	out := make(map[string]fileStamp)
 	var roots []string
+	stamps := make(map[string]fileStamp)
 
 	for _, dir := range w.dirs() {
 		dir = strings.TrimSpace(dir)
@@ -88,10 +98,12 @@ func (w *Watcher) scan() (map[string]fileStamp, []string) {
 		if err != nil {
 			abs = dir
 		}
-		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+		fi, err := os.Stat(abs)
+		if err != nil || !fi.IsDir() {
 			continue // 目录不可用，跳过（不视为删除）
 		}
 		roots = append(roots, abs)
+		stamps[abs] = fileStamp{size: fi.Size(), modTime: fi.ModTime()}
 
 		_ = filepath.Walk(abs, func(path string, info os.FileInfo, err error) error {
 			if err != nil || info == nil || info.IsDir() {
@@ -104,10 +116,51 @@ func (w *Watcher) scan() (map[string]fileStamp, []string) {
 			return nil
 		})
 	}
+	w.roots = stamps
 	return out, roots
 }
 
+// rootsUnchanged 只 stat 各个根目录本身，判断有没有必要把整棵树再走一遍。
+//
+// 目录挂载在 NAS 上时，filepath.Walk 的每个条目都是一次 CIFS stat；每 5 秒全量
+// 走一遍会和正在进行的安装下载抢同一条 SMB 连接，表现为速度周期性掉坑。
+// 根目录的 mtime 只在直接子项增删时变化，足以挡掉绝大多数轮询。
+func (w *Watcher) rootsUnchanged() bool {
+	current := make(map[string]fileStamp)
+	for _, dir := range w.dirs() {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			abs = dir
+		}
+		fi, err := os.Stat(abs)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		current[abs] = fileStamp{size: fi.Size(), modTime: fi.ModTime()}
+	}
+	if len(current) != len(w.roots) {
+		return false
+	}
+	for path, stamp := range current {
+		if old, ok := w.roots[path]; !ok || old != stamp {
+			return false
+		}
+	}
+	return true
+}
+
 func (w *Watcher) poll(ctx context.Context) {
+	// 根目录没变就跳过这次全量遍历；每 fullWalkEvery 次仍强制走一遍兜底。
+	if w.rootsUnchanged() && w.quiet < fullWalkEvery {
+		w.quiet++
+		return
+	}
+	w.quiet = 0
+
 	current, roots := w.scan()
 
 	var added, removed []string
