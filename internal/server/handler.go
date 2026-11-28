@@ -830,7 +830,7 @@ func (*ServerHandler) handleBrowse(w http.ResponseWriter, r *http.Request) {
 
 	validDir := targetPath
 	for {
-		fi, err := os.Stat(validDir)
+		fi, err := fsprobe.Stat(validDir)
 		if err == nil {
 			if fi.IsDir() {
 				break

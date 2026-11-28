@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"ps5-manager/internal/fsprobe"
 	"ps5-manager/internal/installer"
 	"ps5-manager/internal/meta"
 	"ps5-manager/internal/store"
@@ -510,7 +511,7 @@ func (h *ServerHandler) handleOverdriveGame(w http.ResponseWriter, r *http.Reque
 	for i := range pkgs {
 		p := pkgs[i]
 		if p.FilePath != "" {
-			if _, err := os.Stat(p.FilePath); err != nil {
+			if _, err := fsprobe.Stat(p.FilePath); err != nil {
 				continue
 			}
 		}
@@ -875,7 +876,7 @@ func existingPackageIDs(rows []store.Package) map[int64]bool {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if _, err := os.Stat(p.FilePath); err != nil {
+			if _, err := fsprobe.Stat(p.FilePath); err != nil {
 				return
 			}
 			mu.Lock()
