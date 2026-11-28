@@ -20,6 +20,7 @@ import (
 
 	"ps5-manager/internal/cover"
 	"ps5-manager/internal/discovery"
+	"ps5-manager/internal/fsprobe"
 	"ps5-manager/internal/installer"
 	"ps5-manager/internal/meta"
 	"ps5-manager/internal/pkg"
@@ -166,6 +167,10 @@ func (h *ServerHandler) handleGetGames(w http.ResponseWriter, r *http.Request) {
 
 // filterExistingPackages 并行探测文件是否存在，只保留本地文件仍存在的记录。
 // 这样界面完全跟随本地文件状态实时变化。
+//
+// 探测走 fsprobe：NAS 失联时 os.Stat 不会返回，24 个 worker 会把信号量一直占着，
+// 循环里的 sem <- struct{}{} 就永久阻塞，整个请求跟着卡死。有上限之后，
+// 每个 worker 最多占用信号量一个超时周期，请求总能结束。
 func filterExistingPackages(list []store.Package) []store.Package {
 	if len(list) == 0 {
 		return list
@@ -182,9 +187,7 @@ func filterExistingPackages(list []store.Package) []store.Package {
 		go func(i int) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if _, err := os.Stat(list[i].FilePath); err == nil {
-				keep[i] = true
-			}
+			keep[i] = fsprobe.Exists(list[i].FilePath)
 		}(i)
 	}
 	wg.Wait()

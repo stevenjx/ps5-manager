@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"ps5-manager/internal/fsprobe"
 	"ps5-manager/internal/scanner"
 )
 
@@ -98,7 +99,7 @@ func (w *Watcher) scan() (map[string]fileStamp, []string) {
 		if err != nil {
 			abs = dir
 		}
-		fi, err := os.Stat(abs)
+		fi, err := fsprobe.Stat(abs)
 		if err != nil || !fi.IsDir() {
 			continue // 目录不可用，跳过（不视为删除）
 		}
@@ -136,7 +137,7 @@ func (w *Watcher) rootsUnchanged() bool {
 		if err != nil {
 			abs = dir
 		}
-		fi, err := os.Stat(abs)
+		fi, err := fsprobe.Stat(abs)
 		if err != nil || !fi.IsDir() {
 			continue
 		}
