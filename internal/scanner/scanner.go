@@ -274,6 +274,23 @@ func (s *Scanner) PruneMissing(roots []string) {
 	if len(roots) == 0 {
 		return
 	}
+
+	// 只清理「确实可读且非空」的根目录。
+	// NAS / 外接盘掉线时挂载点会退化成空目录，此时扫描会「成功」但 0 个文件，
+	// 若照常清理就会把该目录下的全部记录（含元数据与封面）一并删光。
+	safeRoots := make([]string, 0, len(roots))
+	for _, r := range roots {
+		entries, err := os.ReadDir(r)
+		if err != nil || len(entries) == 0 {
+			log.Printf("[Scanner] 失效清理：跳过不可读或为空的根目录 %s", r)
+			continue
+		}
+		safeRoots = append(safeRoots, r)
+	}
+	if len(safeRoots) == 0 {
+		return
+	}
+
 	list, err := s.store.ListFilePaths()
 	if err != nil {
 		log.Printf("[Scanner] 失效清理：读取记录失败: %v", err)
@@ -282,7 +299,7 @@ func (s *Scanner) PruneMissing(roots []string) {
 
 	removed := 0
 	for _, p := range list {
-		if p.FilePath == "" || !pathUnderAny(p.FilePath, roots) {
+		if p.FilePath == "" || !pathUnderAny(p.FilePath, safeRoots) {
 			continue
 		}
 		if _, err := os.Stat(p.FilePath); err == nil {

@@ -315,10 +315,9 @@ const indexHTML = `<!DOCTYPE html>
         <button onclick="closeFolderPicker()" class="modal-close">✕</button>
       </div>
 
-      <div class="folder-quick">
+      <div class="folder-quick" id="pickerQuick">
         <span>快速跳转:</span>
         <button type="button" onclick="loadPickerPath('/')">/ (根目录)</button>
-        <button type="button" onclick="loadPickerPath('/packages')" class="blue">/packages</button>
         <button type="button" onclick="loadPickerPath('.')" class="green">当前目录</button>
       </div>
 
@@ -862,7 +861,42 @@ const indexHTML = `<!DOCTYPE html>
       targetInputIdForPicker = targetInputId;
       const initialPath = document.getElementById(targetInputId).value.trim();
       document.getElementById('folderPickerModal').classList.remove('hidden');
+      refreshPickerQuick();
       loadPickerPath(initialPath);
+    }
+
+    // 快速跳转按当前配置生成：容器里挂载点各不相同（/packages、/mnt/...），
+    // 写死路径只会指向不存在的目录，所以改为读 settings 里的实际目录。
+    async function refreshPickerQuick() {
+      const box = document.getElementById('pickerQuick');
+      if (!box) return;
+      box.querySelectorAll('[data-quick]').forEach(el => el.remove());
+      try {
+        const r = await fetch('/api/v1/settings');
+        if (!r.ok) return;
+        const s = await r.json();
+        const items = [
+          ['PS5', s.ps5_dir],
+          ['PS4', s.ps4_dir],
+          ['Switch', s.switch_dir]
+        ].concat((s.custom_dirs || []).map(d => ['自定义', d]));
+        const seen = new Set();
+        for (const [label, dir] of items) {
+          const p = (dir || '').trim();
+          if (!p || seen.has(p)) continue;
+          seen.add(p);
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'blue';
+          b.dataset.quick = '1';
+          b.textContent = label + '：' + p;
+          b.title = p;
+          b.addEventListener('click', () => loadPickerPath(p));
+          box.appendChild(b);
+        }
+      } catch (e) {
+        console.error('读取目录配置失败', e);
+      }
     }
 
     function closeFolderPicker() {
