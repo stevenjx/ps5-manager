@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ps5-manager/internal/store"
 )
 
 // Bangumi（番组计划 bgm.tv）中文游戏元数据客户端。
@@ -272,7 +274,9 @@ func (s *bangumiSubject) toResult() *Result {
 		r.Sources[FieldPublisher] = SourceBangumi
 	}
 	if len(genres) > 0 {
-		r.Genres = genres
+		// Bangumi 写的是缩写（AAVG / ARPG / ADV），入库前换成完整名称，
+		// 否则桌面端标签、TV 端分类、NASdrive 卡片都会显示一串看不懂的字母。
+		r.Genres = store.NormalizeGenres(genres)
 		r.Sources[FieldGenres] = SourceBangumi
 	}
 

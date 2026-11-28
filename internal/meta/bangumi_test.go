@@ -109,8 +109,9 @@ func TestBangumi_PrefersMostCollectedOnTie(t *testing.T) {
 	if res.Publisher != "索尼互动娱乐" {
 		t.Errorf("Publisher = %q", res.Publisher)
 	}
-	if len(res.Genres) != 1 || res.Genres[0] != "ACT" {
-		t.Errorf("Genres = %v", res.Genres)
+	// Bangumi 写的是缩写 ACT，入库前会被换成完整名称。
+	if len(res.Genres) != 1 || res.Genres[0] != "Action" {
+		t.Errorf("Genres = %v，期望 [Action]", res.Genres)
 	}
 	if res.Rating != 80 {
 		t.Errorf("Rating = %v, 期望 80（8.0 × 10）", res.Rating)

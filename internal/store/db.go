@@ -144,6 +144,63 @@ func (s *Store) initSchema() error {
 		return err
 	}
 
+	// 存量记录的 Bangumi 类型缩写换成完整名称（幂等，跑几次都一样）
+	if err := s.migrateGenreNames(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// migrateGenreNames 把库里已存的类型缩写（AAVG / ARPG / ADV ...）换成完整名称。
+//
+// 早期版本直接把 Bangumi 的「游戏类型」原文入库，桌面端的类型标签、TV 端的
+// 分类因此显示一串看不懂的字母。新刮削的记录已经在 bangumi.go 里归一化，
+// 这里只补历史数据；没有可替换项时不写库，所以每次启动都跑一遍也不会变慢。
+func (s *Store) migrateGenreNames() error {
+	rows, err := s.db.Query(`SELECT id, coalesce(genres, '') FROM packages WHERE coalesce(genres, '') NOT IN ('', 'null')`)
+	if err != nil {
+		return err
+	}
+	type pending struct {
+		id     int64
+		genres string
+	}
+	var updates []pending
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		var list []string
+		if err := json.Unmarshal([]byte(raw), &list); err != nil {
+			continue // 不是 JSON 数组的旧值不动
+		}
+		normalized := NormalizeGenres(list)
+		if SameGenres(list, normalized) {
+			continue
+		}
+		encoded, err := json.Marshal(normalized)
+		if err != nil {
+			continue
+		}
+		updates = append(updates, pending{id: id, genres: string(encoded)})
+	}
+	rows.Close() // 必须先关掉游标再写库，否则 SQLite 会锁表
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, item := range updates {
+		if _, err := s.db.Exec(`UPDATE packages SET genres = ? WHERE id = ?`, item.genres, item.id); err != nil {
+			return err
+		}
+	}
+	if len(updates) > 0 {
+		log.Printf("[Store] 已把 %d 条记录的类型缩写换成完整名称", len(updates))
+	}
 	return nil
 }
 
