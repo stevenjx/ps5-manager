@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"ps5-manager/internal/installer"
 	"ps5-manager/internal/meta"
 	"ps5-manager/internal/store"
 )
@@ -74,11 +75,38 @@ func CORS(next http.Handler) http.Handler {
 func (h *ServerHandler) registerOverdriveRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/overdrive/ping", h.handleOverdrivePing)
 	mux.HandleFunc("/api/overdrive/manifest", h.handleOverdriveManifest)
+	mux.HandleFunc("/api/overdrive/commands", h.handleOverdriveCommands)
 	mux.HandleFunc("/api/overdrive/games/", h.handleOverdriveGame)
 	mux.HandleFunc("/api/overdrive/releases/", h.handleOverdriveReleases)
 	mux.HandleFunc("/api/overdrive/cover/", h.handleOverdriveCover)
 	mux.HandleFunc("/api/overdrive/icon/", h.handleOverdriveIcon)
 	mux.HandleFunc("/api/overdrive/art/", h.handleOverdriveArt)
+}
+
+// handleOverdriveCommands 主机端来领取「网页上点了安装」的命令。
+//
+// 破解后的 PS5 不在局域网监听端口，服务端推不进去，只能反过来让主机来取。
+// 按调用方 IP 匹配：同一条命令只会被同一台主机领一次。
+func (h *ServerHandler) handleOverdriveCommands(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if ip == "" {
+		writeTVJSON(w, map[string]any{"command": nil})
+		return
+	}
+	cmd := installer.DefaultCommands.Take(ip)
+	if cmd == nil {
+		writeTVJSON(w, map[string]any{"command": nil})
+		return
+	}
+	writeTVJSON(w, map[string]any{
+		"command": map[string]any{
+			"id":       cmd.ID,
+			"task_id":  cmd.TaskID,
+			"title_id": cmd.TitleID,
+			"title":    cmd.Title,
+			"game_id":  cmd.GameID,
+		},
+	})
 }
 
 // serviceName 对外展示的服务名（容器里 hostname 通常是一串随机 ID，用 OVERDRIVE_NAME 覆盖）。

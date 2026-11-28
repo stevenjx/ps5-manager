@@ -462,31 +462,41 @@ const indexHTML = `<!DOCTYPE html>
       }
     }
 
-    async function scanDevices() {
+    // 协议标签：nasdrive = 主机正连着本服务（唯一能认出破解 PS5 的方式），
+    // DPI/RPI = 该地址上另外跑着监听端口的安装器。
+    const DEVICE_PROTO = { nasdrive: '已连接', DPI: 'DPI', RPI: 'RPI' };
+
+    function deviceLabel(dev) {
+      const proto = DEVICE_PROTO[dev.protocol] || dev.protocol || '';
+      const name = dev.name ? dev.name + ' ' : '';
+      return name + dev.ip + (proto ? ' · ' + proto : '');
+    }
+
+    async function scanDevices(silent) {
       const select = document.getElementById('discoveredSelect');
       const icon = document.getElementById('scanIcon');
-      if (icon) icon.classList.add('is-spinning');
-      select.innerHTML = '<option value="">正在扫描...</option>';
+      if (icon && !silent) icon.classList.add('is-spinning');
       try {
         const res = await fetch('/api/v1/devices');
         const json = await res.json();
         const devs = json.data || [];
         select.innerHTML = '<option value="">在线设备 (' + devs.length + ')</option>';
-        if (devs.length > 0) {
-          devs.forEach(dev => {
-            const opt = document.createElement('option');
-            opt.value = dev.ip;
-            opt.textContent = dev.ip + ':' + dev.port;
-            select.appendChild(opt);
-          });
-          document.getElementById('ps5IpInput').value = devs[0].ip;
-        } else {
-          document.getElementById('ps5IpInput').value = '';
+        devs.forEach(dev => {
+          const opt = document.createElement('option');
+          opt.value = dev.ip;
+          opt.textContent = deviceLabel(dev);
+          if (dev.last_seen) opt.title = '最近活动: ' + new Date(dev.last_seen).toLocaleString();
+          select.appendChild(opt);
+        });
+        // 只在输入框为空时自动填：用户手输的地址不该被一次扫描覆盖掉。
+        const input = document.getElementById('ps5IpInput');
+        if (devs.length > 0 && !input.value.trim()) {
+          input.value = devs[0].ip;
         }
       } catch (e) {
-        select.innerHTML = '<option value="">扫描失败</option>';
+        if (!silent) select.innerHTML = '<option value="">扫描失败</option>';
       } finally {
-        if (icon) icon.classList.remove('is-spinning');
+        if (icon && !silent) icon.classList.remove('is-spinning');
       }
     }
 
@@ -1044,15 +1054,23 @@ const indexHTML = `<!DOCTYPE html>
       const doneTotal = (task.done || 0) + (task.failed || 0);
       const total = task.total || 0;
       const running = (task.state === 'pending' || task.state === 'running');
+      // 排队模式：服务端推不进去，要等主机上的 NASdrive 来领任务。
+      const waiting = task.mode === 'queue' && task.state === 'pending';
 
       document.getElementById('installTitle').textContent =
-        running ? ('正在安装 ' + doneTotal + '/' + total + '…') : '安装完成';
+        waiting ? '等待 PS5 接收…'
+        : running ? ('正在安装 ' + doneTotal + '/' + total + '…')
+        : '安装完成';
 
       const summaryEl = document.getElementById('installSummary');
       const closeBtn = document.getElementById('installCloseBtn');
       if (running) {
-        summaryEl.innerHTML = '<span class="inst-progress">进度 ' + doneTotal + ' / ' + total + '</span>';
-        closeBtn.disabled = true;
+        summaryEl.innerHTML = waiting
+          ? '<span class="inst-progress">已排队，请在 PS5 上打开 NASdrive，它会自动开始安装</span>'
+          : '<span class="inst-progress">进度 ' + doneTotal + ' / ' + total + '</span>';
+        // 排队时允许关掉弹窗：任务在服务端等着，主机随时会领走，
+        // 不该把用户锁在一个永远不动的进度条上。
+        closeBtn.disabled = !waiting;
         installPollTimer = setTimeout(() => pollInstall(taskId), 1000);
       } else {
         const okAll = task.state === 'success';
@@ -1547,6 +1565,9 @@ const indexHTML = `<!DOCTYPE html>
     setViewMode(viewMode);
     loadGames();
     scanDevices();
+    // 主机开着 NASdrive 时会不断发请求，轮询这个接口几乎零成本；
+    // 关掉后条目 5 分钟过期，列表自然变回 0。
+    setInterval(() => scanDevices(true), 30000);
     setInterval(updateProgress, 1000);
     setInterval(() => {
       const searchVal = document.getElementById('searchInput').value;

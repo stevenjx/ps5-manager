@@ -28,6 +28,16 @@ func NewDiscoverer() *Discoverer {
 	}
 }
 
+// ProbeService 探测某个地址上是否有 DPI 类安装监听器（/api/is_exists）。
+//
+// 安装前用它决定走哪条路：有监听器就直接推送，没有就得让主机自己来取任务。
+func ProbeService(ip string, port int, timeout time.Duration) bool {
+	if ip == "" || port <= 0 {
+		return false
+	}
+	return verifyPS5Service(ip, port, timeout)
+}
+
 // isIgnoredIP 过滤回环、本机接口 IP 以及 Docker/虚拟网卡网关地址
 func isIgnoredIP(ip net.IP) bool {
 	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() {

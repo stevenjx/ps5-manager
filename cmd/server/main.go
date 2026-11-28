@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,6 +20,7 @@ import (
 	"ps5-manager/internal/discovery"
 	"ps5-manager/internal/installer"
 	"ps5-manager/internal/meta"
+	"ps5-manager/internal/presence"
 	"ps5-manager/internal/scanner"
 	"ps5-manager/internal/server"
 	"ps5-manager/internal/store"
@@ -56,6 +58,8 @@ func main() {
 	sc := scanner.NewScanner(st, coverStore)
 	disc := discovery.NewDiscoverer()
 	inst := installer.NewClient()
+	// 在线主机表：破解后的 PS5 不在局域网监听端口，只能靠它主动连过来的请求认出来。
+	reg := presence.New(presence.DefaultTTL)
 
 	cfg := server.Config{
 		Port:       *port,
@@ -67,7 +71,7 @@ func main() {
 		Name:       serverName(),
 	}
 
-	handler := server.NewServerHandler(cfg, st, sc, disc, inst)
+	handler := server.NewServerHandler(cfg, st, sc, disc, inst, reg)
 
 	// 预热 Overdrive 的离线介绍索引（config/overdrive_games）：不阻塞启动，
 	// 但第一次清单请求通常已经就绪。
@@ -129,8 +133,9 @@ func main() {
 
 	srv := &http.Server{
 		Addr: fmt.Sprintf(":%d", *port),
-		// 全局 CORS：Overdrive 的网页端可直接 fetch 这些只读接口
-		Handler: server.CORS(mux),
+		// 全局 CORS：Overdrive 的网页端可直接 fetch 这些只读接口。
+		// 外层再包一层在线主机记录：主机每发一个请求，我们就能知道它的 IP。
+		Handler: server.CORS(server.ObservePresence(reg, mux)),
 	}
 
 	log.Printf("[Dirs] 扫描目录: %v（环境变量 PS5_DIR/PS4_DIR/PS3_DIR/SWITCH_DIR 优先）",
@@ -151,6 +156,8 @@ func main() {
 		if err != nil {
 			log.Printf("[Beacon] UDP 自动发现未启动: %v", err)
 		} else {
+			// 广播的源地址就是主机的 IP：这是唯一能白拿到它的时刻。
+			bc.SetProbeHook(func(ip net.IP) { reg.Observe(ip.String(), "", "beacon") })
 			log.Printf("[Beacon] UDP 自动发现监听 :%d，应答 HTTP :%d（%s）", bc.Port(), *port, hostName)
 			go func() {
 				if err := bc.Serve(ctx); err != nil {

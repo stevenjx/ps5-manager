@@ -44,8 +44,10 @@ type InstallTask struct {
 	Done      int           `json:"done"`
 	Failed    int           `json:"failed"`
 	Message   string        `json:"message"`
-	StartedAt time.Time     `json:"started_at"`
-	EndedAt   time.Time     `json:"ended_at"`
+	// Mode 安装走的是哪条路：push（直接推给主机上的监听器）或 queue（等主机来取）。
+	Mode      string    `json:"mode"`
+	StartedAt time.Time `json:"started_at"`
+	EndedAt   time.Time `json:"ended_at"`
 }
 
 // TaskManager 内存中的安装任务表
@@ -110,15 +112,7 @@ func (tm *TaskManager) updateItem(taskID string, idx int, state ItemState, errMs
 	t.Items[idx].Error = errMsg
 	t.Items[idx].UpdatedAt = time.Now()
 
-	done, failed := 0, 0
-	for _, it := range t.Items {
-		switch it.State {
-		case StateSuccess:
-			done++
-		case StateFailed:
-			failed++
-		}
-	}
+	done, failed := countItems(t.Items)
 	t.Done = done
 	t.Failed = failed
 	if done+failed == len(t.Items) {
@@ -144,8 +138,33 @@ func (tm *TaskManager) setRunning(taskID string) {
 
 // Start 创建并后台执行一个顺序安装任务，立即返回任务 ID 与初始快照
 func (c *Client) Start(ctx context.Context, ps5IP string, port int, game *store.Package, dlcs []store.Package, urlBuilder func(int64) string) *InstallTask {
+	task := DefaultTasks.newTask(ps5IP, game, dlcs)
+	task.Mode = "push"
+	DefaultTasks.put(task)
+
+	// 安装任务在后台顺序执行，不能随发起它的 HTTP 请求结束而中断
+	// （用户关掉页面时 PS5 仍在装）。WithoutCancel 保留链路信息但剥离取消信号。
+	go c.runTask(context.WithoutCancel(ctx), task.ID, ps5IP, port, urlBuilder)
+	return task
+}
+
+// Enqueue 把安装排进队列，等主机上的 NASdrive 自己来取。
+//
+// 用于目标地址上没有监听端口的普通主机（也就是只跑 NASdrive 的破解 PS5）：
+// 服务端推不进去，只能等它轮询时把命令领走。
+func (c *Client) Enqueue(ps5IP string, game *store.Package, dlcs []store.Package) *InstallTask {
+	task := DefaultTasks.newTask(ps5IP, game, dlcs)
+	task.Mode = "queue"
+	task.Message = "已排队：等待 PS5 上的 NASdrive 领取任务"
+	DefaultTasks.put(task)
+	DefaultCommands.Add(ps5IP, task.ID, game)
+	return task
+}
+
+// newTask 构造一个待执行的安装任务：本体在前，DLC 按传入顺序在后。
+func (tm *TaskManager) newTask(ps5IP string, game *store.Package, dlcs []store.Package) *InstallTask {
 	task := &InstallTask{
-		ID:        DefaultTasks.newID(),
+		ID:        tm.newID(),
 		PS5IP:     ps5IP,
 		GameID:    game.ID,
 		GameTitle: displayName(game),
@@ -153,7 +172,6 @@ func (c *Client) Start(ctx context.Context, ps5IP string, port int, game *store.
 		StartedAt: time.Now(),
 	}
 
-	// 本体永远排第一，随后按 ID 顺序排列 DLC
 	task.Items = append(task.Items, InstallItem{
 		PackageID: game.ID,
 		Kind:      "base",
@@ -171,12 +189,128 @@ func (c *Client) Start(ctx context.Context, ps5IP string, port int, game *store.
 		})
 	}
 	task.Total = len(task.Items)
-	DefaultTasks.put(task)
-
-	// 安装任务在后台顺序执行，不能随发起它的 HTTP 请求结束而中断
-	// （用户关掉页面时 PS5 仍在装）。WithoutCancel 保留链路信息但剥离取消信号。
-	go c.runTask(context.WithoutCancel(ctx), task.ID, ps5IP, port, urlBuilder)
 	return task
+}
+
+// Report 主机端回报的进度。字段刻意做得很少：主机只需要说自己走到第几步、成功还是失败。
+type Report struct {
+	// Step 当前正在处理第几个包（从 1 开始），0 表示还没开始。
+	Step int `json:"step"`
+	// Phase downloading | installing | done | error
+	Phase string `json:"phase"`
+	Error string `json:"error,omitempty"`
+}
+
+// Apply 把一次回报折算进任务状态。
+//
+// 主机端的步骤顺序与服务端一致（本体、补丁、DLC 依次下载安装），
+// 所以「第 N 步」可以直接映射到第 N 个条目：之前的都算成功，当前算进行中。
+func (tm *TaskManager) Apply(taskID string, rep Report) {
+	switch rep.Phase {
+	case "downloading", "installing":
+		tm.markProgress(taskID, rep.Step)
+	case "done":
+		tm.finishAll(taskID, true, "")
+	case "error":
+		tm.failFrom(taskID, rep.Step, rep.Error)
+	}
+}
+
+// markProgress 把前 step-1 项标成功、第 step 项标进行中。
+func (tm *TaskManager) markProgress(taskID string, step int) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	t, ok := tm.tasks[taskID]
+	if !ok {
+		return
+	}
+	t.State = StateRunning
+	for i := range t.Items {
+		switch {
+		case i+1 < step:
+			if t.Items[i].State != StateSuccess {
+				t.Items[i].State = StateSuccess
+				t.Items[i].UpdatedAt = time.Now()
+			}
+		case i+1 == step:
+			t.Items[i].State = StateRunning
+			t.Items[i].UpdatedAt = time.Now()
+		}
+	}
+	t.Done, t.Failed = countItems(t.Items)
+}
+
+// finishAll 主机说全部装完。
+func (tm *TaskManager) finishAll(taskID string, ok bool, errMsg string) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	t, exists := tm.tasks[taskID]
+	if !exists {
+		return
+	}
+	for i := range t.Items {
+		if ok {
+			t.Items[i].State = StateSuccess
+			t.Items[i].Error = ""
+		} else {
+			t.Items[i].State = StateFailed
+			if errMsg != "" {
+				t.Items[i].Error = errMsg
+			}
+		}
+		t.Items[i].UpdatedAt = time.Now()
+	}
+	t.Done, t.Failed = countItems(t.Items)
+	if ok {
+		t.State = StateSuccess
+		t.Message = "安装完成"
+	} else {
+		t.State = StateFailed
+		t.Message = "安装失败：" + errMsg
+	}
+	t.EndedAt = time.Now()
+}
+
+// failFrom 从第 step 项起全部判失败（主机在中途报错，后面的包也不会再装了）。
+func (tm *TaskManager) failFrom(taskID string, step int, errMsg string) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	t, ok := tm.tasks[taskID]
+	if !ok {
+		return
+	}
+	if step <= 0 {
+		step = 1
+	}
+	for i := range t.Items {
+		if i+1 < step {
+			t.Items[i].State = StateSuccess
+		} else if i+1 == step {
+			t.Items[i].State = StateFailed
+			t.Items[i].Error = errMsg
+		} else {
+			t.Items[i].State = StateFailed
+			t.Items[i].Error = "已中止"
+		}
+		t.Items[i].UpdatedAt = time.Now()
+	}
+	t.Done, t.Failed = countItems(t.Items)
+	t.State = StateFailed
+	t.Message = "安装失败：" + errMsg
+	t.EndedAt = time.Now()
+}
+
+// countItems 汇总成功/失败条目数。
+func countItems(items []InstallItem) (done, failed int) {
+	for _, it := range items {
+		switch it.State {
+		case StateSuccess:
+			done++
+		case StateFailed:
+			failed++
+		}
+	}
+	return done, failed
 }
 
 // runTask 严格顺序执行：先本体，再逐个 DLC，实时记录每一项成败

@@ -17,6 +17,7 @@ import (
 	"log"
 	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -49,6 +50,10 @@ type Reply struct {
 type Server struct {
 	conn    *net.UDPConn
 	payload []byte
+	// onProbe 收到探测时回调，用来记录「这台主机在找我们」。
+	// 用 atomic.Pointer 而不是普通字段：Serve 在别的协程里读，
+	// 而含锁的结构体一旦被整体赋值就会换掉锁本身（见项目里的并发教训）。
+	onProbe atomic.Pointer[func(net.IP)]
 }
 
 // New 绑定 port 并准备好应答内容。port 传 0 表示由系统分配（测试用）。
@@ -106,6 +111,17 @@ func (s *Server) Close() error {
 	return s.conn.Close()
 }
 
+// SetProbeHook 注册探测回调：每次收到匹配的探测包时，把发送方地址交给 fn。
+//
+// 主机不会在局域网监听端口，它主动发广播的这一刻是唯一能白拿到它 IP 的机会。
+// fn 在 Serve 的读循环里同步执行，必须立即返回。
+func (s *Server) SetProbeHook(fn func(net.IP)) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.onProbe.Store(&fn)
+}
+
 // Serve 持续应答直到 ctx 结束或套接字被关闭。
 //
 // 读超时只用于周期性检查 ctx，不影响应答实时性（探测包到来会立刻唤醒 ReadFromUDP）。
@@ -135,6 +151,9 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 		if !matches(buf[:n]) {
 			continue
+		}
+		if hook := s.onProbe.Load(); hook != nil {
+			(*hook)(from.IP)
 		}
 		if _, err := s.conn.WriteToUDP(s.payload, from); err != nil {
 			log.Printf("[Beacon] 应答 %s 失败: %v", from, err)

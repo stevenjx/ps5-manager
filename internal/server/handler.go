@@ -23,6 +23,7 @@ import (
 	"ps5-manager/internal/installer"
 	"ps5-manager/internal/meta"
 	"ps5-manager/internal/pkg"
+	"ps5-manager/internal/presence"
 	"ps5-manager/internal/scanner"
 	"ps5-manager/internal/store"
 	"ps5-manager/internal/sw"
@@ -45,19 +46,21 @@ type ServerHandler struct {
 	scanner    *scanner.Scanner
 	discoverer *discovery.Discoverer
 	installer  *installer.Client
+	presence   *presence.Registry
 	covers     *cover.Store
 	meta       *meta.Pipeline
 	// odGames 最近一次 Overdrive manifest 的游戏数，供 ping 秒回（探活不查库）。
 	odGames atomic.Int64
 }
 
-func NewServerHandler(cfg Config, st *store.Store, sc *scanner.Scanner, disc *discovery.Discoverer, inst *installer.Client) *ServerHandler {
+func NewServerHandler(cfg Config, st *store.Store, sc *scanner.Scanner, disc *discovery.Discoverer, inst *installer.Client, reg *presence.Registry) *ServerHandler {
 	return &ServerHandler{
 		cfg:        cfg,
 		store:      st,
 		scanner:    sc,
 		discoverer: disc,
 		installer:  inst,
+		presence:   reg,
 		covers:     cover.NewStore(cfg.CoverDir),
 	}
 }
@@ -70,6 +73,7 @@ func (h *ServerHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/scan", h.handleTriggerScan)
 	mux.HandleFunc("/api/v1/install", h.handleInstall)
 	mux.HandleFunc("/api/v1/install/status", h.handleInstallStatus)
+	mux.HandleFunc("/api/v1/install/report", h.handleInstallReport)
 	mux.HandleFunc("/api/v1/settings", h.handleSettings)
 	mux.HandleFunc("/api/v1/browse", h.handleBrowse)
 	mux.HandleFunc("/api/v1/progress", h.handleProgress)
@@ -217,22 +221,81 @@ func (h *ServerHandler) handleGetGameDLCs(w http.ResponseWriter, r *http.Request
 	})
 }
 
-func (h *ServerHandler) handleGetDevices(w http.ResponseWriter, r *http.Request) {
-	cidr := h.cfg.SubnetCIDR
-	if cidr == "" {
-		cidr = h.detectSubnetCIDR()
-	}
+// deviceView /api/v1/devices 的统一视图：被动发现与端口扫描共用一种形状。
+type deviceView struct {
+	IP       string `json:"ip"`
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"`
+	Online   bool   `json:"online"`
+	Name     string `json:"name,omitempty"`
+	Source   string `json:"source"`
+	LastSeen string `json:"last_seen,omitempty"`
+}
 
-	devices, err := h.discoverer.ScanSubnet(r.Context(), cidr)
-	if err != nil {
-		devices = []discovery.Device{}
+func (h *ServerHandler) handleGetDevices(w http.ResponseWriter, r *http.Request) {
+	views := h.connectedDevices()
+
+	// 没有任何主机连过来时才退回端口扫描：扫描一次要两三秒，
+	// 而主机只要开着 NASdrive 就一定会在表里，没必要每次都等。
+	if len(views) == 0 || r.URL.Query().Get("scan") == "1" {
+		cidr := h.cfg.SubnetCIDR
+		if cidr == "" {
+			cidr = h.detectSubnetCIDR()
+		}
+		if devices, err := h.discoverer.ScanSubnet(r.Context(), cidr); err == nil {
+			views = append(views, scannedDevices(devices, views)...)
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-cache")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"data": devices,
+		"data": views,
 	})
+}
+
+// connectedDevices 正在跟本服务通信的主机。
+//
+// 这是唯一能认出破解 PS5 的途径：它不在局域网监听端口，只主动往外连。
+func (h *ServerHandler) connectedDevices() []deviceView {
+	if h.presence == nil {
+		return nil
+	}
+	consoles := h.presence.List()
+	views := make([]deviceView, 0, len(consoles))
+	for _, c := range consoles {
+		views = append(views, deviceView{
+			IP:       c.IP,
+			Protocol: "nasdrive",
+			Online:   true,
+			Name:     c.Name,
+			Source:   "connected",
+			LastSeen: c.LastSeen.Format(time.RFC3339),
+		})
+	}
+	return views
+}
+
+// scannedDevices 把扫描结果转成视图，跳过已经在 connected 里的 IP。
+func scannedDevices(devices []discovery.Device, known []deviceView) []deviceView {
+	seen := make(map[string]bool, len(known))
+	for _, v := range known {
+		seen[v.IP] = true
+	}
+	out := make([]deviceView, 0, len(devices))
+	for _, d := range devices {
+		if seen[d.IP] {
+			continue
+		}
+		out = append(out, deviceView{
+			IP:       d.IP,
+			Port:     d.Port,
+			Protocol: d.Protocol,
+			Online:   d.Online,
+			Source:   "scan",
+		})
+	}
+	return out
 }
 
 func (h *ServerHandler) handleTriggerScan(w http.ResponseWriter, _ *http.Request) {
@@ -288,16 +351,53 @@ func (h *ServerHandler) handleInstall(w http.ResponseWriter, r *http.Request) {
 		return fmt.Sprintf("http://%s:%d/download/%d", serverIP, h.cfg.Port, pkgID)
 	}
 
-	// 创建「本体 → DLC 顺序安装」任务，立即返回任务 ID，前端轮询进度
-	task := h.installer.Start(r.Context(), req.PS5IP, req.Port, game, dlcs, urlBuilder)
+	// 两条安装路径，按目标地址上有没有监听器来选：
+	//   有 DPI 之类会应答 /api/is_exists 的安装器 → 直接推
+	//   没有（只跑 NASdrive 的普通破解机）→ 排队，等主机来取
+	// 探测只等 1.5 秒：这是在 HTTP 请求里同步做的，不能让用户干等。
+	var task *installer.InstallTask
+	if discovery.ProbeService(req.PS5IP, req.Port, 1500*time.Millisecond) {
+		task = h.installer.Start(r.Context(), req.PS5IP, req.Port, game, dlcs, urlBuilder)
+	} else {
+		task = h.installer.Enqueue(req.PS5IP, game, dlcs)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"status":    "started",
 		"task_id":   task.ID,
+		"mode":      task.Mode,
 		"dlc_count": len(dlcs),
 		"total":     task.Total,
 	})
+}
+
+// handleInstallReport 主机端回报安装进度。
+//
+// 排队模式下服务端看不到主机在干什么，只能靠它自己说。
+func (*ServerHandler) handleInstallReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		TaskID    string           `json:"task_id"`
+		CommandID string           `json:"command_id"`
+		Report    installer.Report `json:"report"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TaskID == "" {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+
+	installer.DefaultTasks.Apply(req.TaskID, req.Report)
+	// 终态就把命令从队列里撤掉，别让它一直挂着。
+	if req.Report.Phase == "done" || req.Report.Phase == "error" {
+		installer.DefaultCommands.Remove(req.CommandID)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{"status": "ok"})
 }
 
 // handleInstallStatus 返回某个安装任务的实时进度与逐项结果
