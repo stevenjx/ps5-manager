@@ -97,6 +97,9 @@ func (s *Scanner) ScanDirectory(ctx context.Context, dirPath string) error {
 		if fileInfo.IsDir() {
 			return nil
 		}
+		if ignoredFile(path) {
+			return nil
+		}
 
 		ext := strings.ToLower(filepath.Ext(path))
 		switch ext {
@@ -113,6 +116,9 @@ func (s *Scanner) ScanDirectory(ctx context.Context, dirPath string) error {
 
 // ScanFile 解析并入库单个游戏文件（供实时监测增量调用）
 func (s *Scanner) ScanFile(path string) {
+	if ignoredFile(path) {
+		return
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".pkg":
 		s.handlePKG(path)
@@ -302,7 +308,7 @@ func (s *Scanner) PruneMissing(roots []string) {
 		if p.FilePath == "" || !pathUnderAny(p.FilePath, safeRoots) {
 			continue
 		}
-		if _, err := os.Stat(p.FilePath); err == nil {
+		if _, err := os.Stat(p.FilePath); err == nil && !ignoredFile(p.FilePath) {
 			continue // 文件仍在
 		}
 		if err := s.store.DeletePackage(p.ID); err != nil {
@@ -312,8 +318,18 @@ func (s *Scanner) PruneMissing(roots []string) {
 		removed++
 	}
 	if removed > 0 {
-		log.Printf("[Scanner] 失效清理完成：移除 %d 条本地已不存在的记录", removed)
+		log.Printf("[Scanner] 失效清理完成：移除 %d 条记录（文件已删除或不是游戏文件）", removed)
 	}
+}
+
+// ignoredFile 判断这些「不是游戏文件」的东西。
+//
+// macOS 在 SMB / exFAT 共享上写文件时会同时生成一个 ._ 开头的 AppleDouble
+// 伴随文件（存 Finder 标签和扩展属性），扩展名和原文件一模一样，于是同一个
+// PKG 会被扫成两条记录：本体几十 GB，伴随文件 0 字节。Windows 的 Thumbs.db 同理。
+func ignoredFile(path string) bool {
+	name := filepath.Base(path)
+	return strings.HasPrefix(name, ".") || name == "Thumbs.db"
 }
 
 // pathUnderAny 判断文件路径是否位于任一给定根目录之下
