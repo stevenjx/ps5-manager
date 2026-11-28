@@ -356,10 +356,6 @@ func (h *ServerHandler) handleGameResource(w http.ResponseWriter, r *http.Reques
 			h.handleScrapeGame(w, r, id)
 			return
 		case "art":
-			if len(parts) >= 3 && parts[2] == "download" {
-				h.handleGameArtDownload(w, r, id)
-				return
-			}
 			h.handleGameArt(w, r, id)
 			return
 		case "cover":

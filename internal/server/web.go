@@ -200,8 +200,7 @@ const indexHTML = `<!DOCTYPE html>
           <label class="modal-label">刮削任务</label>
           <div id="metaProgress" class="meta-progress hidden"></div>
           <div class="meta-actions">
-            <button onclick="saveMetaSettings()" class="btn btn-secondary">保存设置</button>
-            <button onclick="startScrape(false)" class="btn btn-primary">刮削缺失项</button>
+            <button onclick="startScrape(false)" class="btn btn-secondary">刮削缺失项</button>
             <button onclick="startScrape(true)" class="btn btn-ghost">全部重新刮削</button>
           </div>
         </div>
@@ -217,7 +216,9 @@ const indexHTML = `<!DOCTYPE html>
         </div>
       </div>
       <div class="modal-actions">
+        <span id="metaSaveHint" class="meta-save-hint"></span>
         <button onclick="closeMetaModal()" class="btn btn-ghost">关闭</button>
+        <button onclick="saveMetaSettings()" class="btn btn-primary">保存设置</button>
       </div>
     </div>
   </div>
@@ -1278,16 +1279,36 @@ const indexHTML = `<!DOCTYPE html>
 
     /* ============== 元数据刮削模态框 ============== */
     let metaPollTimer = null;
+    // 是否有未保存的修改：关闭时提醒，避免「填了 Key 直接点关闭」导致设置没生效
+    let metaDirty = false;
+    let metaBound = false;
+
+    function setMetaDirty(dirty) {
+      metaDirty = dirty;
+      const hint = document.getElementById('metaSaveHint');
+      if (!hint) return;
+      hint.textContent = dirty ? '有未保存的修改' : '';
+      hint.classList.toggle('is-dirty', dirty);
+    }
 
     async function openMetaModal() {
-      document.getElementById('metaModal').classList.remove('hidden');
+      const box = document.getElementById('metaModal');
+      box.classList.remove('hidden');
+      if (!metaBound) {
+        // input 覆盖文本框、change 覆盖复选框；下面的程序化赋值不触发事件，所以不会误标脏
+        box.addEventListener('input', () => setMetaDirty(true));
+        box.addEventListener('change', () => setMetaDirty(true));
+        metaBound = true;
+      }
       await loadMetaSettings();
       await pollMetaStatus();
     }
 
     function closeMetaModal() {
+      if (metaDirty && !confirm('有未保存的设置，关闭后修改将丢失。\n仍要关闭？')) return;
       if (metaPollTimer) { clearTimeout(metaPollTimer); metaPollTimer = null; }
       document.getElementById('metaModal').classList.add('hidden');
+      setMetaDirty(false);
     }
 
     async function loadMetaSettings() {
@@ -1329,6 +1350,7 @@ const indexHTML = `<!DOCTYPE html>
           body: JSON.stringify(payload)
         });
         if (!r.ok) return alert('保存失败: HTTP ' + r.status);
+        setMetaDirty(false);
         await loadMetaSettings();
         await pollMetaStatus();
         alert('已保存，设置立即生效。');

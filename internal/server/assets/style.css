@@ -1175,6 +1175,10 @@ h1, h2, h3, h4, p { margin: 0; }
 
 .meta-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
+/* 元数据弹窗页脚左侧的「未保存」提示 */
+.meta-save-hint { margin-right: auto; align-self: center; font-size: 12px; color: var(--text-faint); }
+.meta-save-hint.is-dirty { color: var(--text-yellow); }
+
 .meta-progress { margin-bottom: 12px; }
 .meta-current {
   margin-top: 6px; font-size: 11px; color: var(--text-faint);

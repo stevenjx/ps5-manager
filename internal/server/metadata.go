@@ -368,36 +368,6 @@ func (h *ServerHandler) serveRemoteArt(w http.ResponseWriter, r *http.Request, r
 	return true
 }
 
-// handleGameArtDownload 直接把远端素材原样下载（供「导出素材」使用）
-func (h *ServerHandler) handleGameArtDownload(w http.ResponseWriter, r *http.Request, gameID int64) {
-	m, err := h.store.GetMeta(gameID)
-	if err != nil || m == nil {
-		http.NotFound(w, r)
-		return
-	}
-	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
-	rawURL := map[string]string{
-		"cover": m.Cover, "hero": m.Hero, "logo": m.Logo, "banner": m.Banner,
-	}[kind]
-	if strings.TrimSpace(rawURL) == "" || h.meta == nil {
-		http.NotFound(w, r)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	data, ferr := meta.FetchImage(ctx, h.meta.Config(), rawURL)
-	if ferr != nil {
-		http.NotFound(w, r)
-		return
-	}
-	name := kind + filepath.Ext(rawURL)
-	if name == kind {
-		name = kind + ".jpg"
-	}
-	w.Header().Set("Content-Disposition", "attachment; filename=\""+name+"\"")
-	writeImage(w, data, http.DetectContentType(data))
-}
-
 // ---------- 小工具 ----------
 
 func boolSetting(b bool) string {
