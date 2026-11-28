@@ -572,3 +572,123 @@ func TestOverdriveOfflinePageFallback(t *testing.T) {
 		t.Errorf("封面候选 = %v", cover)
 	}
 }
+
+// TestOverdriveManifestETag 清单校验值只随内容变化。
+//
+// 两次请求之间只有 generated_at 不同，ETag 必须一致，否则客户端永远拿不到 304，
+// 每次都白白重下几 MB。
+func TestOverdriveManifestETag(t *testing.T) {
+	h, st := newOverdriveTestServer(t)
+	dir := t.TempDir()
+	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00200", Title: "Game A", Platform: "PS5", Category: "game"})
+	seedPkg(t, st, dir, store.Package{TitleID: "CUSA00201", Title: "Game B", Platform: "PS4", Category: "game"})
+
+	get := func(ifNoneMatch string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/overdrive/manifest", nil)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		rec := httptest.NewRecorder()
+		h.handleOverdriveManifest(rec, req)
+		return rec
+	}
+
+	first := get("")
+	if first.Code != http.StatusOK {
+		t.Fatalf("首次 status = %d", first.Code)
+	}
+	etag := first.Header().Get("ETag")
+	if !strings.HasPrefix(etag, `W/"`) || !strings.HasSuffix(etag, `"`) {
+		t.Fatalf("ETag 格式不对: %q", etag)
+	}
+
+	// 内容没变：同一 ETag，且带上它之后是 304 且无响应体。
+	second := get("")
+	if second.Header().Get("ETag") != etag {
+		t.Fatalf("内容未变但 ETag 变了: %q -> %q", etag, second.Header().Get("ETag"))
+	}
+	hit := get(etag)
+	if hit.Code != http.StatusNotModified {
+		t.Fatalf("命中 If-None-Match 时 status = %d, 期望 304", hit.Code)
+	}
+	if hit.Body.Len() != 0 {
+		t.Errorf("304 不应带响应体，实际 %d 字节", hit.Body.Len())
+	}
+	if hit.Header().Get("ETag") != etag {
+		t.Errorf("304 应回带 ETag，实际 %q", hit.Header().Get("ETag"))
+	}
+
+	// 多值与 * 都要认；弱前缀可省略。
+	for _, header := range []string{
+		`"other", ` + etag,
+		strings.TrimPrefix(etag, "W/"),
+		"*",
+	} {
+		if rec := get(header); rec.Code != http.StatusNotModified {
+			t.Errorf("If-None-Match: %q 应命中，实际 %d", header, rec.Code)
+		}
+	}
+	for _, header := range []string{`W/"deadbeef"`, `"deadbeef"`} {
+		if rec := get(header); rec.Code != http.StatusOK {
+			t.Errorf("If-None-Match: %q 不应命中，实际 %d", header, rec.Code)
+		}
+	}
+
+	// 新增一款游戏后 ETag 必须变化，否则客户端会一直显示旧库。
+	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00202", Title: "Game C", Platform: "PS5", Category: "game"})
+	after := get(etag)
+	if after.Code != http.StatusOK {
+		t.Fatalf("库变化后仍返回 %d，客户端会拿到过期清单", after.Code)
+	}
+	if after.Header().Get("ETag") == etag {
+		t.Errorf("库变化后 ETag 未变: %q", etag)
+	}
+}
+
+// TestOverdriveManifestETagIgnoresFilterOrder 平台筛选参与摘要：不同筛选结果是不同表示。
+func TestOverdriveManifestETagPerPlatform(t *testing.T) {
+	h, st := newOverdriveTestServer(t)
+	dir := t.TempDir()
+	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00300", Title: "PS5 Only", Platform: "PS5", Category: "game"})
+	seedPkg(t, st, dir, store.Package{TitleID: "CUSA00301", Title: "PS4 Only", Platform: "PS4", Category: "game"})
+
+	etagFor := func(platform string) string {
+		rec := httptest.NewRecorder()
+		h.handleOverdriveManifest(rec, httptest.NewRequest(http.MethodGet, "/api/overdrive/manifest?platform="+platform, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("platform=%s status = %d", platform, rec.Code)
+		}
+		return rec.Header().Get("ETag")
+	}
+
+	all, ps5, ps4 := etagFor(""), etagFor("PS5"), etagFor("PS4")
+	if all == ps5 || all == ps4 || ps5 == ps4 {
+		t.Errorf("不同筛选应得到不同 ETag: all=%q ps5=%q ps4=%q", all, ps5, ps4)
+	}
+}
+
+// TestOdEtagMatches 直接覆盖匹配函数的边界。
+func TestOdEtagMatches(t *testing.T) {
+	const etag = `W/"abc123"`
+	cases := []struct {
+		header string
+		want   bool
+	}{
+		{"", false},
+		{etag, true},
+		{`"abc123"`, true},
+		{`  W/"abc123"  `, true},
+		{`"nope", W/"abc123"`, true},
+		{"*", true},
+		{`"abc12"`, false},
+		{`W/"abc1234"`, false},
+	}
+	for _, c := range cases {
+		if got := odEtagMatches(c.header, etag); got != c.want {
+			t.Errorf("odEtagMatches(%q) = %v, want %v", c.header, got, c.want)
+		}
+	}
+	if odEtagMatches(etag, "") {
+		t.Error("空 ETag 不应匹配")
+	}
+}

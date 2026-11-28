@@ -1,6 +1,9 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/url"
@@ -59,7 +62,7 @@ func CORS(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
 		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS, HEAD")
-		h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range, If-Range")
+		h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range, If-Range, If-None-Match")
 		h.Set("Access-Control-Expose-Headers",
 			"Content-Length, Content-Range, Accept-Ranges, Content-Disposition, ETag")
 		h.Set("Access-Control-Max-Age", "86400")
@@ -313,7 +316,58 @@ func (h *ServerHandler) handleOverdriveManifest(w http.ResponseWriter, r *http.R
 	out.Count = len(out.Games)
 	h.odGames.Store(int64(out.Count))
 
+	// 内容摘要：清单没变就让客户端继续用自己缓存的那份。
+	// 上千款游戏的清单有几 MB，PS5 每次启动都重下一遍纯属浪费。
+	etag := odManifestETag(out.Name, out.Games)
+	w.Header().Set("ETag", etag)
+	if odEtagMatches(r.Header.Get("If-None-Match"), etag) {
+		// 304 必须带上与 200 相同的校验头，否则客户端会把它当成不可缓存。
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
 	writeTVJSON(w, out)
+}
+
+// odManifestETag 清单的弱校验值。
+//
+// 只摘要真正会变的部分：服务名 + 游戏数组。generated_at 每次请求都不同，
+// 若把它算进去，客户端永远命中不了，等于没做缓存。
+//
+// 用弱校验（W/）是因为同一份内容在不同时间输出只差时间戳，
+// 语义上并不表示字节完全一致。
+func odManifestETag(name string, games []odGame) string {
+	payload, err := json.Marshal(games)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.New()
+	sum.Write([]byte(name))
+	sum.Write([]byte{'\n'})
+	sum.Write(payload)
+	return `W/"` + hex.EncodeToString(sum.Sum(nil)[:16]) + `"`
+}
+
+// odEtagMatches 判断 If-None-Match 是否命中当前 ETag。
+//
+// 只处理本服务自己发出的形式：可带 W/ 前缀、可逗号分隔多个、可为 *。
+// 弱比较按 RFC 9110 忽略 W/ 前缀，因此两边都先剥掉再比。
+func odEtagMatches(header, etag string) bool {
+	if header == "" || etag == "" {
+		return false
+	}
+	want := strings.TrimPrefix(strings.TrimSpace(etag), "W/")
+	for _, raw := range strings.Split(header, ",") {
+		candidate := strings.TrimSpace(raw)
+		if candidate == "*" {
+			return true
+		}
+		if strings.TrimPrefix(candidate, "W/") == want {
+			return true
+		}
+	}
+	return false
 }
 
 // odOfflineMeta 读取 config/overdrive_games/ 里的离线介绍（支持港 / 欧 / 美跨区匹配）。
