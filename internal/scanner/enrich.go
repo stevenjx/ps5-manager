@@ -152,14 +152,17 @@ func (s *Scanner) EnrichAll(ctx context.Context, platforms []string, force bool)
 					}
 				}
 
+				// 某个源报错不代表这条记录失败：Bangumi 超时时 RAWG 往往已经补齐，
+				// 这时该算「成功 + 命中」，否则界面上会出现「25 条里 10 条失败」，
+				// 而实际上一条都不缺。
 				s.enrichMu.Lock()
-				if err != nil {
+				if matched {
+					s.progress.Done++
+					s.progress.Matched++
+				} else if err != nil {
 					s.progress.Failed++
 				} else {
 					s.progress.Done++
-					if matched {
-						s.progress.Matched++
-					}
 				}
 				s.enrichMu.Unlock()
 			}(targets[i])
