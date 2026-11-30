@@ -210,7 +210,7 @@ func (s *Scanner) EnrichOne(ctx context.Context, gameID int64) (*meta.Result, er
 
 // scrapeTarget 组装 Target 并执行流水线
 func (*Scanner) scrapeTarget(ctx context.Context, p *meta.Pipeline, t store.MetaTarget, roots []string) (*meta.Result, error) {
-	target := buildTarget(t)
+	target := buildTarget(t, roots)
 	root := scanRootFor(t.FilePath, roots)
 	return p.Scrape(ctx, target, root)
 }
@@ -266,13 +266,16 @@ func isHexString(s string) bool {
 }
 
 // buildTarget 用命名规范解析出的信息组装刮削目标
-func buildTarget(t store.MetaTarget) meta.Target {
+func buildTarget(t store.MetaTarget, roots []string) meta.Target {
 	parsed := naming.ParsePath(t.FilePath)
 
-	// 名称优先取文件名解析结果，但纯编号（如 PPSA26397.pkg）没有检索价值，
-	// 此时要退到 PKG 里读到的真实标题，否则按名称回退的离线匹配会被跳过。
+	// 名称优先取文件名解析结果，但下面几种情况解析不出可检索的名字，
+	// 要退到 PKG 里读到的真实标题，否则在线检索必然落空：
+	//   - 纯编号（PPSA26397.pkg）
+	//   - 一个字母都没有（[名字]-[PPSA11386]01.018.000 → 01.018.000）
+	//   - 直接放在库根目录下的文件，解析器会把根目录名 PS5GAMES 当成游戏名
 	name := parsed.Name
-	if name == "" || looksLikeTitleID(name) {
+	if name == "" || looksLikeTitleID(name) || !naming.HasLetter(name) || isScanRootName(name, t.FilePath, roots) {
 		name = strings.TrimSpace(t.DisplayName)
 	}
 	if name == "" || looksLikeTitleID(name) {
@@ -304,6 +307,27 @@ func buildTarget(t store.MetaTarget) meta.Target {
 		GameName:   name,
 		ProviderID: providerID,
 	}
+}
+
+// isScanRootName 判断解析出的名字是不是「碰巧等于某个扫描根目录名」。
+//
+// 游戏直接放在库根目录（/mnt/nas/PS5GAMES/007 First Light.pkg）时，
+// ParsePath 会向上找到 PS5GAMES 当作游戏文件夹——那是目录名，不是游戏名。
+func isScanRootName(name, filePath string, roots []string) bool {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" {
+		return false
+	}
+	for _, r := range roots {
+		if strings.ToLower(strings.TrimSpace(filepath.Base(r))) == key {
+			return true
+		}
+	}
+	// 扫描根目录列表为空时（例如单文件刮削），至少排除文件自己的直接父目录名
+	if len(roots) == 0 {
+		return strings.ToLower(filepath.Base(filepath.Dir(filePath))) == key
+	}
+	return false
 }
 
 // scanRootFor 返回文件所属的扫描根目录（最长匹配前缀）

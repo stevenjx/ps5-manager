@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // 平台 slug（与 RomM 标准 slug 一致）
@@ -179,6 +180,10 @@ var (
 	genericTagRe = regexp.MustCompile(`\(([^)]+)\)|\[([^\]]+)\]`)
 	// VERSION_TAG_REGEX
 	versionTagRe = regexp.MustCompile(`(?i)^(?:version|ver|v)(?:[\s._-](.*)|([.\d].*))$`)
+
+	// trailingVersionRe 匹配名字末尾的「- v1.18.0」这类版本后缀。
+	// 要求带 v 前缀，避免把「- 2048」这种真实副标题吃掉。
+	trailingVersionRe = regexp.MustCompile(`(?i)\s*[-–—]\s*v\d+(?:\.\d+)*\s*$`)
 	// REGION_TAG_REGEX
 	regionPrefixRe = regexp.MustCompile(`(?i)^reg[\s|-](.*)$`)
 	// REVISION_TAG_REGEX
@@ -455,6 +460,11 @@ func isUninformativeName(s string) bool {
 	if len([]rune(t)) < 2 {
 		return true
 	}
+	// 一个字母都没有的「名字」只能是编号或版本：展开目录
+	// [007 First Light]-[PPSA11386]01.018.000 去掉方括号后就只剩 01.018.000
+	if !hasLetter(t) {
+		return true
+	}
 	switch t {
 	case "dlc", "dlcs", "update", "updates", "patch", "patches",
 		"switch", "ns", "nsp", "xci", "nsz", "games", "game", "rom", "roms",
@@ -464,9 +474,27 @@ func isUninformativeName(s string) bool {
 	return false
 }
 
+// HasLetter 报告字符串里是否至少有一个字母（中日韩文字也算字母）。
+func HasLetter(s string) bool { return hasLetter(s) }
+
+func hasLetter(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			return true
+		}
+	}
+	return false
+}
+
 // CleanName 去掉括号标签与多余空白，得到干净的游戏名。
+// CleanName 去掉标签与版本号后缀，得到可用于展示与在线检索的游戏名。
+//
+// 例：「Gran Turismo® 7 - v1.710.0」→「Gran Turismo® 7」。
+// 末尾的「- v1.18.0」不像 (v1.00) 那样带括号，genericTagRe 抓不到，
+// 但留着它会让 RAWG / Bangumi 的检索整条落空（搜到的是带版本号的字符串）。
 func CleanName(s string) string {
 	s = genericTagRe.ReplaceAllString(s, " ")
+	s = trailingVersionRe.ReplaceAllString(s, "")
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.Trim(s, " -_·.")
 }

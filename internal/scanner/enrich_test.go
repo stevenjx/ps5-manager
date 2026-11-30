@@ -1,6 +1,10 @@
 package scanner
 
-import "testing"
+import (
+	"testing"
+
+	"ps5-manager/internal/store"
+)
 
 func TestLooksLikeTitleID(t *testing.T) {
 	cases := []struct {
@@ -33,6 +37,31 @@ func TestLooksLikeTitleID(t *testing.T) {
 	for _, c := range cases {
 		if got := looksLikeTitleID(c.in); got != c.want {
 			t.Errorf("looksLikeTitleID(%q) = %v, 期望 %v", c.in, got, c.want)
+		}
+	}
+}
+
+// 真实踩到的三种文件名，解析不出可检索的名字时要退到 PKG 里的标题。
+// 这三种情况都会让 RAWG / Bangumi 整条落空，表现为「没有简介、没有截图」。
+func TestBuildTargetFallsBackToDisplayName(t *testing.T) {
+	roots := []string{"/mnt/nas/PS5GAMES"}
+	cases := []struct {
+		path string
+		want string
+	}{
+		// 直接放在库根目录：解析结果会是根目录名 PS5GAMES
+		{"/mnt/nas/PS5GAMES/PRAGMATA  [v1.200.0].pkg", "PRAGMATA"},
+		{"/mnt/nas/PS5GAMES/Gran Turismo® 7 - v1.710.0.pkg", "Gran Turismo® 7"},
+		// 展开目录：[名字]-[PPSA11386]01.018.000 去掉方括号只剩编号
+		{"/mnt/nas/PS5GAMES/[007 First Light]-[PPSA11386]01.018.000/007 First Light - v1.18.0.pkg", "007 First Light"},
+		{"[Beast of Reincarnation]-[PPSA29343]01.000.000/Beast of Reincarnation - v1.0.0.pkg", "Beast of Reincarnation"},
+	}
+	for _, c := range cases {
+		tgt := buildTarget(store.MetaTarget{
+			TitleID: "PPSA00000", DisplayName: c.want, Platform: "PS5", FilePath: c.path,
+		}, roots)
+		if tgt.GameName != c.want {
+			t.Errorf("%s\n  GameName = %q，期望 %q", c.path, tgt.GameName, c.want)
 		}
 	}
 }

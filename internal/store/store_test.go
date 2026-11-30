@@ -225,7 +225,12 @@ func TestListMetaTargets(t *testing.T) {
 			games, _ := st.GetGames("")
 			for _, g := range games {
 				if g.Title == s.title {
-					if err := st.UpdateMetadata(g.ID, &Meta{Source: "rawg", Summary: "x"}); err != nil {
+					// 素材齐全才算「已刮削」：只有简介、没有封面与截图的记录，
+					// 现在会被当成待补（见 ListMetaTargets 的注释）
+					if err := st.UpdateMetadata(g.ID, &Meta{
+						Source: "rawg", Summary: "x", Cover: "https://x/c.jpg",
+						Screenshots: []string{"https://x/s1.jpg"},
+					}); err != nil {
 						t.Fatal(err)
 					}
 				}

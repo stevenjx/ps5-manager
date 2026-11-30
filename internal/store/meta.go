@@ -77,15 +77,24 @@ func (s *Store) SetMetaHero(id int64, url string) error {
 	return err
 }
 
+// nonNil 把 nil 切片换成空切片，让 json.Marshal 输出 '[]' 而不是 'null'。
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
 // UpdateMetadata 写入刮削结果
-func (s *Store) UpdateMetadata(id int64, m *Meta) error {
-	if m == nil {
+func (s *Store) UpdateMetadata(id int64, m *Meta) error {	if m == nil {
 		return nil
 	}
 	genres, _ := json.Marshal(m.Genres)
 	sources, _ := json.Marshal(m.Sources)
-	shots, _ := json.Marshal(m.Screenshots)
-	videos, _ := json.Marshal(m.Videos)
+	// 空数组统一写成 '[]' 而不是 JSON 的 'null'：'null' 与「这列还没写过」分不开，
+	// 于是「确实没有截图」的记录会被 ListMetaTargets 一直当成待补，每次启动都白跑一遍。
+	shots, _ := json.Marshal(nonNil(m.Screenshots))
+	videos, _ := json.Marshal(nonNil(m.Videos))
 
 	_, err := s.db.Exec(`
 		UPDATE packages SET
@@ -249,7 +258,20 @@ func (s *Store) ListMetaTargets(platforms []string, onlyMissing bool, limit int)
 		query += ` AND UPPER(coalesce(platform,'')) IN (` + strings.Join(ph, ",") + `)`
 	}
 	if onlyMissing {
-		query += ` AND (coalesce(meta_source,'') = '' OR meta_updated_at IS NULL)`
+		// 「缺」不只是「从没刮过」：很多记录只从 Bangumi 拿到了中文简介与封面，
+		// 一张截图都没有，却因为 meta_source 有值被当成已完成，从此再也不补图。
+		// 所以把「关键字段还空着」也算进来。
+		//
+		// 空素材写成 '[]'（见 UpdateMetadata），表示「试过了、确实没有」，
+		// 因此这里只把 ''（从没写过）和旧数据的 'null' 当作「还没试过」：
+		// 补一次就收敛，不会每次启动都重打一遍 API。
+		query += ` AND (
+			coalesce(meta_source,'') = ''
+			OR meta_updated_at IS NULL
+			OR length(trim(coalesce(summary,''))) = 0
+			OR coalesce(art_cover,'') = ''
+			OR coalesce(art_screenshots,'') IN ('','null')
+		)`
 	}
 	query += ` ORDER BY id ASC`
 	if limit > 0 {

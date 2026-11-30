@@ -301,3 +301,20 @@ func TestParsePath_LibraryRootNamesNotTreatedAsGame(t *testing.T) {
 		}
 	}
 }
+
+// 版本号写在名字末尾（不带括号）时要清掉，否则在线检索会整条落空。
+func TestCleanName_StripsTrailingVersion(t *testing.T) {
+	cases := map[string]string{
+		"007 First Light - v1.18.0":       "007 First Light",
+		"Gran Turismo® 7 - v1.710.0":      "Gran Turismo® 7",
+		"Beast of Reincarnation - v1.0.0": "Beast of Reincarnation",
+		"PRAGMATA  [v1.200.0]":            "PRAGMATA",
+		// 不带 v 的副标题不该被当成版本号
+		"WipEout - 2048": "WipEout - 2048",
+	}
+	for in, want := range cases {
+		if got := CleanName(in); got != want {
+			t.Errorf("CleanName(%q) = %q，期望 %q", in, got, want)
+		}
+	}
+}
