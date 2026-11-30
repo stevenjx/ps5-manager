@@ -64,8 +64,8 @@ const indexHTML = `<!DOCTYPE html>
 
       <div class="header-actions">
         <a href="/tv" target="_blank" rel="noopener" class="btn btn-tv" title="打开手柄驱动的大屏界面">▶ TV 大屏模式</a>
-        <button onclick="openSettings('storage')" class="btn btn-secondary">设置</button>
         <button onclick="triggerScan()" class="btn btn-primary">重新扫描</button>
+        <button onclick="openSettings('storage')" class="btn btn-secondary">设置</button>
       </div>
     </div>
   </header>
