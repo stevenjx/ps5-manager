@@ -2,6 +2,7 @@ package meta
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -158,82 +159,6 @@ func (c *SGDBClient) Artwork(ctx context.Context, gameID int) (*Result, error) {
 	return r, nil
 }
 
-// SGDBGame 搜索结果条目（对外暴露，供界面手动匹配封面）
-type SGDBGame struct {
-	ID       int    `json:"id"`
-	Name     string `json:"name"`
-	Year     int    `json:"year,omitempty"`
-	Verified bool   `json:"verified"`
-}
-
-// SGDBGrid 一张竖版封面候选
-type SGDBGrid struct {
-	ID     int    `json:"id"`
-	URL    string `json:"url"`
-	Thumb  string `json:"thumb"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
-	Style  string `json:"style,omitempty"`
-}
-
-// SearchGames 按名称搜索条目，供界面手动匹配使用。
-//
-// 与自动匹配不同，这里把 SGDB 的原始候选全部交给用户判断——
-// 自动匹配不准时，人眼比任何打分函数都可靠。
-func (c *SGDBClient) SearchGames(ctx context.Context, term string) ([]SGDBGame, error) {
-	games, err := c.Search(ctx, term)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]SGDBGame, 0, len(games))
-	for _, g := range games {
-		item := SGDBGame{ID: g.ID, Name: g.Name, Verified: g.Verified}
-		if g.ReleaseDate > 0 {
-			item.Year = time.Unix(g.ReleaseDate, 0).UTC().Year()
-		}
-		out = append(out, item)
-	}
-	return out, nil
-}
-
-// Grids 返回某条目的竖版封面候选（静态、非 NSFW、非恶搞，且高大于宽）。
-func (c *SGDBClient) Grids(ctx context.Context, gameID int) ([]SGDBGrid, error) {
-	if !c.Enabled() || gameID <= 0 {
-		return nil, nil
-	}
-	assets, err := c.assets(ctx, "grids", gameID, map[string]string{
-		"types": "static",
-		"nsfw":  "false",
-		"humor": "false",
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]SGDBGrid, 0, len(assets))
-	for _, a := range assets {
-		if strings.TrimSpace(a.URL) == "" || a.NSFW || a.Humor {
-			continue
-		}
-		// 卡片是 2:3 竖版，方形与横版网格图放进去只会被裁掉大半
-		if a.Width > 0 && a.Height > 0 && a.Height <= a.Width {
-			continue
-		}
-		thumb := strings.TrimSpace(a.Thumb)
-		if thumb == "" {
-			thumb = a.URL
-		}
-		out = append(out, SGDBGrid{
-			ID:     a.ID,
-			URL:    a.URL,
-			Thumb:  thumb,
-			Width:  a.Width,
-			Height: a.Height,
-			Style:  a.Style,
-		})
-	}
-	return out, nil
-}
-
 // assets 请求某一类素材
 func (c *SGDBClient) assets(ctx context.Context, kind string, gameID int, params map[string]string) ([]sgdbAsset, error) {
 	url := joinQuery(fmt.Sprintf("%s/%s/game/%d", c.baseURL, kind, gameID), params)
@@ -260,26 +185,110 @@ func (c *SGDBClient) FetchForName(ctx context.Context, name string) (*Result, er
 	return c.Artwork(ctx, best.ID)
 }
 
-// pickBestSGDB 选出与名称最匹配的条目。
-//
-// 必须过 nameMatchThreshold：SteamGridDB 的自动补全对任何词都会返回一堆条目，
-// 过去「取分数最高的一个」等于无论像不像都硬塞一张封面，于是卡片上经常出现
-// 完全不相干的美术。宁缺毋滥——匹配不到就返回 nil，交给界面手动搜索。
+// pickBestSGDB 选出与名称最匹配的条目；没有够格的候选就返回 nil。
 func pickBestSGDB(games []sgdbGame, want string) *sgdbGame {
 	wantNorm := normalizeName(want)
-	bestIdx, bestScore := -1, 0.0
+	bestIdx, bestScore := -1, -1.0
 	for i := range games {
-		score := nameCoverageScore(normalizeName(games[i].Name), wantNorm)
-		// 同分时优先 SGDB 人工核验过的条目
-		if bestIdx < 0 || score > bestScore ||
-			(score == bestScore && games[i].Verified && !games[bestIdx].Verified) {
+		// 自动补图不能猜：名称对不上就放弃这一款，交给用户手动搜索。
+		if !nameMatches(wantNorm, games[i].Name) {
+			continue
+		}
+		got := normalizeName(games[i].Name)
+		var score float64
+		switch {
+		case got == wantNorm:
+			score = 100
+		case strings.HasPrefix(got, wantNorm) || strings.HasPrefix(wantNorm, got):
+			score = 80
+		case strings.Contains(got, wantNorm) || strings.Contains(wantNorm, got):
+			score = 65
+		default:
+			score = 40 * tokenOverlap(wantNorm, got)
+		}
+		if games[i].Verified {
+			score += 5 // SGDB 人工核验过的条目更可靠
+		}
+		if score > bestScore {
 			bestIdx, bestScore = i, score
 		}
 	}
-	if bestIdx < 0 || bestScore < nameMatchThreshold {
+	if bestIdx < 0 {
 		return nil
 	}
 	return &games[bestIdx]
+}
+
+// SGDBGame 供界面手动选图使用的候选条目。
+type SGDBGame struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	Year int    `json:"year,omitempty"`
+}
+
+// SGDBGrid 一张竖版封面候选。
+type SGDBGrid struct {
+	URL    string `json:"url"`
+	Thumb  string `json:"thumb"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+// SearchGames 按关键字搜索 SteamGridDB 条目（手动选图用）。
+//
+// 与自动匹配不同，这里不挑选也不过滤：把所有候选交给用户判断。
+func (p *Pipeline) SearchGames(ctx context.Context, term string) ([]SGDBGame, error) {
+	if p == nil || !p.sgdb.Enabled() {
+		return nil, errors.New("未配置 SteamGridDB API Key")
+	}
+	games, err := p.sgdb.Search(ctx, term)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SGDBGame, 0, len(games))
+	for _, g := range games {
+		out = append(out, SGDBGame{ID: g.ID, Name: g.Name, Year: releaseYearFromUnix(g.ReleaseDate)})
+	}
+	return out, nil
+}
+
+// Grids 返回某条目可用的竖版封面（只保留明显是竖版的图）。
+func (p *Pipeline) Grids(ctx context.Context, gameID int) ([]SGDBGrid, error) {
+	if p == nil || !p.sgdb.Enabled() {
+		return nil, errors.New("未配置 SteamGridDB API Key")
+	}
+	assets, err := p.sgdb.assets(ctx, "grids", gameID, map[string]string{
+		"types": "static",
+		"nsfw":  "false",
+		"humor": "false",
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SGDBGrid, 0, len(assets))
+	for _, a := range assets {
+		if a.NSFW || a.Humor || strings.TrimSpace(a.URL) == "" {
+			continue
+		}
+		// 只要竖版：横图塞进封面位会被裁成一条
+		if a.Width > 0 && a.Height > 0 && float64(a.Height)*1.2 < float64(a.Width) {
+			continue
+		}
+		thumb := strings.TrimSpace(a.Thumb)
+		if thumb == "" {
+			thumb = a.URL
+		}
+		out = append(out, SGDBGrid{URL: a.URL, Thumb: thumb, Width: a.Width, Height: a.Height})
+	}
+	return out, nil
+}
+
+// releaseYearFromUnix 把 SGDB 的 unix 秒转成年份（0 表示未知）。
+func releaseYearFromUnix(ts int64) int {
+	if ts <= 0 {
+		return 0
+	}
+	return time.Unix(ts, 0).UTC().Year()
 }
 
 // firstAssetURL 返回第一个可用素材地址（优先宽高更合适者）

@@ -79,18 +79,14 @@ func (h *ServerHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/browse", h.handleBrowse)
 	mux.HandleFunc("/api/v1/progress", h.handleProgress)
 
-	// 存储（NAS）检测：已挂载共享 + 局域网扫描
-	mux.HandleFunc("/api/v1/storage/mounts", h.handleStorageMounts)
-	mux.HandleFunc("/api/v1/storage/scan", h.handleStorageScan)
+	// 局域网 NAS 发现（已挂载共享 + 网段扫描）
+	mux.HandleFunc("/api/v1/nas", h.handleNAS)
+	mux.HandleFunc("/api/v1/nas/scan", h.handleNASScan)
 
 	// 元数据刮削
 	mux.HandleFunc("/api/v1/metadata/status", h.handleMetadataStatus)
 	mux.HandleFunc("/api/v1/metadata/settings", h.handleMetadataSettings)
 	mux.HandleFunc("/api/v1/metadata/scrape", h.handleScrapeAll)
-
-	// SteamGridDB 手动匹配封面（自动匹配失败时的兜底）
-	mux.HandleFunc("/api/v1/sgdb/search", h.handleSGDBSearch)
-	mux.HandleFunc("/api/v1/sgdb/grids", h.handleSGDBGrids)
 
 	// Overdrive 专属协议（只读，只暴露 PS5 / PS4）
 	h.registerOverdriveRoutes(mux)
@@ -473,13 +469,14 @@ func (h *ServerHandler) handleGameResource(w http.ResponseWriter, r *http.Reques
 		case "art":
 			h.handleGameArt(w, r, id)
 			return
+		case "sgdb":
+			if len(parts) >= 3 {
+				h.handleSGDB(w, r, game, id, parts[2])
+				return
+			}
 		case "cover":
 			if len(parts) == 3 && parts[2] == "fetch" {
 				h.handleOnlineCoverFetch(w, r, game)
-				return
-			}
-			if len(parts) == 3 && parts[2] == "sgdb" {
-				h.handleCoverFromSGDB(w, r, id)
 				return
 			}
 			h.handleCoverUploadOrDelete(w, r, game, id)
@@ -773,6 +770,7 @@ func (h *ServerHandler) handleSettings(w http.ResponseWriter, r *http.Request) {
 			ps5Dir = h.cfg.GamesDir
 		}
 		ps4Dir, _ := h.store.GetSetting("ps4_dir")
+		ps3Dir, _ := h.store.GetSetting("ps3_dir")
 		switchDir, _ := h.store.GetSetting("switch_dir")
 		customJSON, _ := h.store.GetSetting("custom_dirs")
 
@@ -787,6 +785,7 @@ func (h *ServerHandler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"ps5_dir":     ps5Dir,
 			"ps4_dir":     ps4Dir,
+			"ps3_dir":     ps3Dir,
 			"switch_dir":  switchDir,
 			"custom_dirs": customDirs,
 		})
@@ -797,6 +796,7 @@ func (h *ServerHandler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Ps5Dir     string   `json:"ps5_dir"`
 			Ps4Dir     string   `json:"ps4_dir"`
+			Ps3Dir     string   `json:"ps3_dir"`
 			SwitchDir  string   `json:"switch_dir"`
 			CustomDirs []string `json:"custom_dirs"`
 		}
@@ -807,6 +807,7 @@ func (h *ServerHandler) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 		_ = h.store.SetSetting("ps5_dir", req.Ps5Dir)
 		_ = h.store.SetSetting("ps4_dir", req.Ps4Dir)
+		_ = h.store.SetSetting("ps3_dir", req.Ps3Dir)
 		_ = h.store.SetSetting("switch_dir", req.SwitchDir)
 		customBytes, _ := json.Marshal(req.CustomDirs)
 		_ = h.store.SetSetting("custom_dirs", string(customBytes))

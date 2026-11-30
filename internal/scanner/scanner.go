@@ -419,15 +419,14 @@ func (s *Scanner) FetchMissingCovers(ctx context.Context) {
 		target := s.cover
 
 		// 1) 先用刮削到的高清素材（在线 URL 直接下载；本地 file:// 直接读）
+		//
+		// 只用竖版封面：Hero / Banner 都是 16:9 横图，塞进 2:3 的封面位只会被
+		// 裁成一条中间的窄条，看起来像「贴错了图」。没有竖版封面就交给下面的
+		// 平台官方封面兜底。
 		if m := metaByID[g.ID]; m != nil && pipe != nil {
-			for _, candidate := range []string{m.Cover, m.Hero, m.Banner} {
-				if strings.TrimSpace(candidate) == "" {
-					continue
-				}
-				data, ferr := meta.FetchImage(ctx, pipe.Config(), candidate)
-				if ferr == nil && len(data) > 1024 {
+			if candidate := strings.TrimSpace(m.Cover); candidate != "" {
+				if data, ferr := meta.FetchImage(ctx, pipe.Config(), candidate); ferr == nil && len(data) > 1024 {
 					imgData = data
-					break
 				}
 			}
 		}

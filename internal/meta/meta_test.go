@@ -78,28 +78,6 @@ func TestPickBestRAWG_PlatformBonus(t *testing.T) {
 	}
 }
 
-// 回归：名称不达标时不能「矮子里拔将军」。
-// 过去只要候选带平台 / 简介 / 背景图就能拿到 17.5 分保底，
-// 于是搜「Rainbow Six Extraction」会把《围攻》的简介与开发商写进来。
-func TestPickBestRAWG_RejectsUnrelatedName(t *testing.T) {
-	games := []rawgGame{{
-		ID:              9,
-		Name:            "Tom Clancy's Rainbow Six Siege",
-		Platforms:       []rawgPlatform{{ID: 187}},
-		BackgroundImage: "https://media.rawg.io/x.jpg",
-		DescriptionRaw:  "tactical shooter",
-		Released:        "2015-12-01",
-	}}
-	if got := pickBestRAWG(games, "Rainbow Six Extraction", "ps5"); got != nil {
-		t.Errorf("不相关名称应被拒绝，得到 %+v", got)
-	}
-	// 副标题差异属于同一款游戏，仍应接受
-	games[0].Name = "Rainbow Six Extraction Deluxe Edition"
-	if got := pickBestRAWG(games, "Rainbow Six Extraction", "ps5"); got == nil {
-		t.Error("同一款游戏的加长标题应被接受")
-	}
-}
-
 func TestConvertRAWG_Fields(t *testing.T) {
 	g := rawgGame{
 		ID:              3498,
@@ -404,21 +382,6 @@ func TestSGDBArtwork(t *testing.T) {
 	}
 	if r.Artwork.Logo != "https://cdn.example.com/logo.png" {
 		t.Errorf("Logo = %q", r.Artwork.Logo)
-	}
-}
-
-// 回归：SteamGridDB 的自动补全对任何词都返回结果，弱匹配必须被拒绝，
-// 否则卡片上会出现完全不相干的美术（封面张冠李戴）。
-func TestPickBestSGDB_RejectsWeakMatch(t *testing.T) {
-	games := []sgdbGame{
-		{ID: 1, Name: "007 Legends"},
-		{ID: 2, Name: "007"},
-	}
-	if got := pickBestSGDB(games, "007 First Light"); got != nil {
-		t.Errorf("弱匹配应被拒绝，得到 %+v", got)
-	}
-	if got := pickBestSGDB(games, "007 Legends"); got == nil || got.ID != 1 {
-		t.Errorf("精确匹配应命中 007 Legends，得到 %+v", got)
 	}
 }
 

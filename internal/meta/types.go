@@ -159,35 +159,37 @@ func normalizeName(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// nameMatchThreshold 名称匹配的最低接受分（0-100）。
-//
-// 与 Bangumi 一致按「覆盖率」折算，而不是「只要包含就算命中」：
-// 候选 "007" 对关键词 "007 First Light" 只有 20 分，必须判为误配。
-// 封面张冠李戴比没有封面更糟——错的封面会被缓存下来，用户只能手动删。
-const nameMatchThreshold = 50
+// tokenOverlapMin 词元重叠度的下限（Jaccard）。
+const tokenOverlapMin = 0.6
 
-// nameCoverageScore 计算候选名与关键词的匹配分（0-100），两者需已规范化。
+// nameMatches 判断两个名称是否够得上「同一款游戏」。
 //
-// 精确匹配 100；包含关系按 100 × 短/长 折算；其余按词元重合度。
-// 两种包含/重合算法取较大值，兼容「副标题不同」与「词序不同」两类情况。
-func nameCoverageScore(candidate, want string) float64 {
-	if candidate == "" || want == "" {
-		return 0
+// 只挑「候选里分最高的那个」并不等于命中：搜索接口对任何关键词都会返回
+// 若干结果，当所有候选都与目标无关时，旧实现依然会把第一条当命中，
+// 于是把别的游戏的名字、简介与封面贴到这个游戏上。宁可没有元数据，
+// 也不要把 A 游戏的资料挂到 B 游戏上。
+func nameMatches(want, got string) bool {
+	want, got = normalizeName(want), normalizeName(got)
+	if want == "" || got == "" {
+		return false
 	}
-	if candidate == want {
-		return 100
+	if want == got {
+		return true
 	}
-	overlap := 100 * tokenOverlap(candidate, want)
-	if strings.Contains(candidate, want) || strings.Contains(want, candidate) {
-		short, long := len(candidate), len(want)
-		if short > long {
-			short, long = long, short
-		}
-		if coverage := 100 * float64(short) / float64(long); coverage > overlap {
-			return coverage
-		}
+	if strings.HasPrefix(got, want) || strings.HasPrefix(want, got) {
+		return true
 	}
-	return overlap
+	// 仅「包含」还不够：短名可能只是长名里的一个词（"Reincarnation" ⊂
+	// "Beast of Reincarnation"），那多半是另一款游戏。要求长度占比过半，
+	// 剩下的交给词元重叠度判断（"Marvel's Spider-Man Remastered" 这类）。
+	shorter, longer := want, got
+	if len(shorter) > len(longer) {
+		shorter, longer = longer, shorter
+	}
+	if strings.Contains(longer, shorter) && float64(len(shorter)) >= 0.6*float64(len(longer)) {
+		return true
+	}
+	return tokenOverlap(want, got) >= tokenOverlapMin
 }
 
 // ---------- 目标平台与哈希策略 ----------

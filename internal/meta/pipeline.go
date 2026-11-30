@@ -155,11 +155,7 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 			}
 		}
 		if rg == nil {
-			searchName := strings.TrimSpace(out.Title)
-			if searchName == "" {
-				searchName = strings.TrimSpace(t.GameName)
-			}
-			rg, err = p.rawg.Search(ctx, searchName, t.Platform)
+			rg, err = p.rawg.Search(ctx, searchName(out, t), t.Platform)
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -171,11 +167,7 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 
 	// ---- 6) SteamGridDB 素材补齐（只填空缺字段）----
 	if p.sgdb.Enabled() {
-		name := strings.TrimSpace(out.Title)
-		if name == "" {
-			name = strings.TrimSpace(t.GameName)
-		}
-		if name != "" {
+		if name := searchName(out, t); name != "" {
 			sg, err := p.sgdb.FetchForName(ctx, name)
 			if err != nil {
 				errs = append(errs, err)
@@ -222,6 +214,20 @@ func bangumiKeywords(t Target, out *Result) []string {
 		}
 	}
 	return kws
+}
+
+// searchName 选择用于在线检索的名称。
+//
+// RAWG 与 SteamGridDB 都只认拉丁字母标题：拿「剑星」「ゼルダの伝説」去搜，
+// 返回的是一堆无关条目，按名称比对又全部落空。所以优先取能归一化成拉丁
+// 字母的那个名字（通常是文件名里的原名或官方英文名）。
+func searchName(out *Result, t Target) string {
+	for _, s := range []string{out.Title, t.GameName, out.NameCN} {
+		if s = strings.TrimSpace(s); s != "" && normalizeName(s) != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // hashMatch 计算文件哈希并交给 Hasheous 匹配官方名称。
@@ -297,22 +303,6 @@ func (p *Pipeline) FetchCoverBytes(ctx context.Context, name string) ([]byte, er
 		return nil, err
 	}
 	return data, nil
-}
-
-// SGDBSearch 搜索 SteamGridDB 条目（界面手动匹配封面用）。
-func (p *Pipeline) SGDBSearch(ctx context.Context, term string) ([]SGDBGame, error) {
-	if p == nil || !p.sgdb.Enabled() {
-		return nil, errors.New("未配置 SteamGridDB API Key")
-	}
-	return p.sgdb.SearchGames(ctx, term)
-}
-
-// SGDBGrids 列出某条目的竖版封面候选（界面手动匹配封面用）。
-func (p *Pipeline) SGDBGrids(ctx context.Context, gameID int) ([]SGDBGrid, error) {
-	if p == nil || !p.sgdb.Enabled() {
-		return nil, errors.New("未配置 SteamGridDB API Key")
-	}
-	return p.sgdb.Grids(ctx, gameID)
 }
 
 // FetchImage 下载一张图片（供上层把刮削到的封面缓存到本地封面目录复用）。

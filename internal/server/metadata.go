@@ -369,7 +369,6 @@ func isMasked(v string) bool {
 	return strings.HasPrefix(v, "********")
 }
 
-// summaryOrEmpty 返回简介或中文名，供单条刮削结果回显。
 func summaryOrEmpty(res *meta.Result) string {
 	if res == nil {
 		return ""

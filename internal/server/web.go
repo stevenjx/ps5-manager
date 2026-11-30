@@ -23,7 +23,7 @@ const indexHTML = `<!DOCTYPE html>
   <meta name="theme-color" content="#07090e">
   <title>Games Manager</title>
   <!-- 自托管样式，完全摆脱 cdn.tailwindcss.com -->
-  <link rel="stylesheet" href="/static/style.css?v=30">
+  <link rel="stylesheet" href="/static/style.css?v=22">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230070d1'/%3E%3Ctext x='50' y='66' text-anchor='middle' font-size='52' font-weight='900' fill='white' font-family='sans-serif'%3EP%3C/text%3E%3C/svg%3E">
 </head>
 <body onclick="closeContextMenu()">
@@ -64,7 +64,7 @@ const indexHTML = `<!DOCTYPE html>
 
       <div class="header-actions">
         <a href="/tv" target="_blank" rel="noopener" class="btn btn-tv" title="打开手柄驱动的大屏界面">▶ TV 大屏模式</a>
-        <button onclick="openSettingsModal('storage')" class="btn btn-secondary" title="存储目录、元数据刮削等设置">⚙ 设置</button>
+        <button onclick="openSettings('storage')" class="btn btn-secondary">设置</button>
         <button onclick="triggerScan()" class="btn btn-primary">重新扫描</button>
       </div>
     </div>
@@ -84,8 +84,8 @@ const indexHTML = `<!DOCTYPE html>
     <button onclick="menuScrapeGame()" class="context-menu-item">✨ 重新刮削元数据</button>
     <div class="context-menu-divider"></div>
     <button onclick="menuUploadCover()" class="context-menu-item">📤 更换封面</button>
+    <button onclick="menuSGDB()" class="context-menu-item">🖼️ SteamGridDB 搜索封面</button>
     <button onclick="menuFetchOnlineCover()" class="context-menu-item">🌐 在线获取封面</button>
-    <button onclick="menuPickSGDB()" class="context-menu-item">🎨 SteamGridDB 搜索封面</button>
     <button onclick="menuDeleteCover()" class="context-menu-item">🗑️ 删除封面</button>
     <div class="context-menu-divider"></div>
     <button onclick="menuDeleteGame()" class="context-menu-item is-danger">🗑️ 删除游戏记录</button>
@@ -123,6 +123,29 @@ const indexHTML = `<!DOCTYPE html>
 
         <h4 class="detail-section-title">游戏简介</h4>
         <div id="detailSummary" class="detail-summary"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SteamGridDB 手动选图（自动匹配不到时的兜底） -->
+  <div id="sgdbModal" class="modal-overlay is-top hidden" onclick="if(event.target===this)closeSGDBModal()">
+    <div class="modal modal-md sgdb-modal">
+      <div class="modal-header">
+        <h3><span>SteamGridDB 封面</span></h3>
+        <button onclick="closeSGDBModal()" class="modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-input-row">
+          <input id="sgdbQuery" type="text" placeholder="输入游戏名称，例如 Stellar Blade（英文命中率更高）"
+                 onkeydown="if(event.key==='Enter')sgdbSearch()">
+          <button onclick="sgdbSearch()" class="btn btn-primary">搜索</button>
+        </div>
+        <div id="sgdbGames" class="sgdb-games"></div>
+        <div id="sgdbGrids" class="sgdb-grids"></div>
+      </div>
+      <div class="modal-actions">
+        <span id="sgdbHint" class="field-hint"></span>
+        <button onclick="closeSGDBModal()" class="btn btn-ghost">关闭</button>
       </div>
     </div>
   </div>
@@ -171,63 +194,29 @@ const indexHTML = `<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- SteamGridDB 手动匹配封面（自动匹配不准时的兜底） -->
-  <div id="sgdbModal" class="modal-overlay is-top hidden" onclick="if(event.target===this)closeSGDBModal()">
-    <div class="modal modal-lg">
-      <div class="modal-header">
-        <h3><span>从 SteamGridDB 选择封面</span></h3>
-        <button onclick="closeSGDBModal()" class="modal-close">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="modal-input-row">
-          <input id="sgdbQuery" type="text" placeholder="输入游戏名称（英文命中率最高），回车搜索"
-                 onkeydown="if(event.key==='Enter'){event.preventDefault();sgdbSearch();}">
-          <button onclick="sgdbSearch()" class="btn btn-primary">搜索</button>
-        </div>
-        <div id="sgdbHint" class="field-hint"></div>
-        <div id="sgdbGames" class="sgdb-games"></div>
-        <div id="sgdbGrids" class="sgdb-grids"></div>
-      </div>
-      <div class="modal-actions">
-        <button onclick="closeSGDBModal()" class="btn btn-ghost">关闭</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 统一设置弹窗：存储 / 元数据 -->
+  <!-- 设置：存储目录 / NAS 设备 / 元数据刮削 -->
   <div id="settingsModal" class="modal-overlay hidden" onclick="if(event.target===this)closeSettingsModal()">
-    <div class="modal modal-lg">
+    <div class="modal settings-modal">
       <div class="modal-header">
-        <h3><span>设置</span></h3>
+        <div class="settings-tabs">
+          <button class="settings-tab is-active" data-tab="storage" onclick="switchSettingsTab('storage')">存储目录</button>
+          <button class="settings-tab" data-tab="nas" onclick="switchSettingsTab('nas')">NAS 设备</button>
+          <button class="settings-tab" data-tab="meta" onclick="switchSettingsTab('meta')">元数据刮削</button>
+        </div>
         <button onclick="closeSettingsModal()" class="modal-close">✕</button>
       </div>
 
-      <div class="settings-tabs">
-        <button class="settings-tab active" data-tab="storage" onclick="switchSettingsTab('storage')">存储</button>
-        <button class="settings-tab" data-tab="meta" onclick="switchSettingsTab('meta')">元数据刮削</button>
-      </div>
-
       <div class="modal-body">
-        <!-- ---------- 存储 ---------- -->
-        <div id="settingsTabStorage" class="settings-pane">
-          <div class="modal-section">
-            <label class="modal-label">已连接的 NAS<span class="opt">自动检测本机已挂载的网络共享</span></label>
-            <div id="nasMountList" class="nas-list"><div class="empty-state">正在检测…</div></div>
+        <!-- 存储目录 -->
+        <div id="tab-storage" class="settings-panel">
+          <div class="panel-head">
+            <span class="field-hint">扫描这些目录下的 .pkg / .iso / .nsp / .xci / .nsz 文件。</span>
+            <button onclick="addCustomDirInput('')" class="btn-add-dir">+ 添加目录</button>
           </div>
-
-          <div class="modal-section">
-            <label class="modal-label">局域网 NAS<span class="opt">扫描 445 / 2049 端口</span></label>
-            <div class="nas-scan-row">
-              <button id="nasScanBtn" onclick="scanLAN()" class="btn btn-secondary">扫描局域网</button>
-              <span id="nasScanHint" class="field-inline-hint"></span>
-            </div>
-            <div id="nasScanList" class="nas-list"></div>
-          </div>
-
           <div class="modal-section">
             <label class="modal-label">PS5 游戏目录</label>
             <div class="modal-input-row">
-              <input id="modalPs5Dir" type="text" placeholder="/packages/ps5 或本地绝对路径">
+              <input id="modalPs5Dir" type="text" placeholder="/mnt/nas/PS5GAMES 或本地绝对路径">
               <button onclick="openFolderPicker('modalPs5Dir')" class="btn btn-secondary">选择路径</button>
             </div>
           </div>
@@ -239,6 +228,13 @@ const indexHTML = `<!DOCTYPE html>
             </div>
           </div>
           <div class="modal-section">
+            <label class="modal-label">PS3 游戏目录</label>
+            <div class="modal-input-row">
+              <input id="modalPs3Dir" type="text" placeholder="/packages/ps3 或本地绝对路径">
+              <button onclick="openFolderPicker('modalPs3Dir')" class="btn btn-secondary">选择路径</button>
+            </div>
+          </div>
+          <div class="modal-section">
             <label class="modal-label">Switch 游戏目录</label>
             <div class="modal-input-row">
               <input id="modalSwitchDir" type="text" placeholder="/packages/switch 或本地绝对路径">
@@ -246,53 +242,56 @@ const indexHTML = `<!DOCTYPE html>
             </div>
           </div>
           <div id="customDirsContainer" class="custom-dirs"></div>
-
           <div class="modal-actions">
-            <button onclick="addCustomDirInput('')" class="btn-add-dir">+ 添加目录</button>
-            <div class="settings-pane-actions">
-              <button onclick="closeSettingsModal()" class="btn btn-ghost">取消</button>
-              <button onclick="saveSettingsModal()" class="btn btn-primary">保存配置</button>
-            </div>
+            <button onclick="closeSettingsModal()" class="btn btn-ghost">取消</button>
+            <button onclick="saveSettingsModal()" class="btn btn-primary">保存配置</button>
           </div>
         </div>
 
-        <!-- ---------- 元数据刮削 ---------- -->
-        <div id="settingsTabMeta" class="settings-pane hidden">
-          <div class="meta-status" id="metaStatusBox">正在读取状态…</div>
+        <!-- NAS 设备 -->
+        <div id="tab-nas" class="settings-panel hidden">
+          <div class="panel-head">
+            <span class="field-hint">已连接 = 当前挂载着的网络共享。扫描会探测局域网内开着 SMB / NFS / AFP 的设备（约几秒）。</span>
+            <button onclick="scanNAS()" class="btn btn-secondary">扫描局域网</button>
+          </div>
+          <div id="nasList" class="nas-list"><div class="empty-state">正在读取…</div></div>
+        </div>
 
+        <!-- 元数据刮削 -->
+        <div id="tab-meta" class="settings-panel hidden">
           <div class="modal-section">
-            <label class="modal-label">数据源开关</label>
-            <label class="meta-check"><input type="checkbox" id="metaEnabled"> 启用在线刮削<span class="field-inline-hint">关闭后只读本地 gamelist.xml</span></label>
-            <label class="meta-check"><input type="checkbox" id="metaBangumi"> Bangumi 番组计划</label>
-            <label class="meta-check"><input type="checkbox" id="metaTitleDB"> Switch TitleDB<span class="field-inline-hint">首次下载约 90MB，缓存 7 天</span></label>
-            <label class="meta-check"><input type="checkbox" id="metaHasheous"> Hasheous 哈希匹配<span class="field-inline-hint">仅 PS3</span></label>
+            <label class="modal-label">数据源</label>
+            <label class="meta-check"><input type="checkbox" id="metaEnabled"> 启用在线刮削</label>
+            <label class="meta-check"><input type="checkbox" id="metaBangumi"> Bangumi（免 Key，中文名 / 中文简介）</label>
+            <label class="meta-check"><input type="checkbox" id="metaTitleDB"> Switch TitleDB（免 Key，首次约 90MB）</label>
+            <label class="meta-check"><input type="checkbox" id="metaHasheous"> Hasheous（免 Key，仅 PS3 哈希）</label>
           </div>
 
           <div class="modal-section">
-            <label class="modal-label">RAWG<span class="opt">可选 · 英文简介 / 发售日 / 开发商</span></label>
-            <div class="modal-input-row">
-              <input id="metaRAWGKey" type="password" placeholder="RAWG API Key（留空表示不修改）">
-            </div>
-            <p class="field-hint">
-              在 <a href="https://rawg.io/apidocs" target="_blank" rel="noopener">rawg.io/apidocs</a>
-              注册后即可在控制台看到 API Key（免费档每月 20000 次请求）。RAWG 不提供竖版封面，
-              封面请配合下方的 SteamGridDB 使用。
-            </p>
-          </div>
-
-          <div class="modal-section">
-            <label class="modal-label">SteamGridDB<span class="opt">可选 · 竖版封面 / Logo / Hero</span></label>
+            <label class="modal-label">SteamGridDB<span class="opt">可选 · 竖版封面 / Hero / Logo</span></label>
             <div class="modal-input-row">
               <input id="metaSGDBKey" type="password" placeholder="SteamGridDB API Key（留空表示不修改）">
             </div>
             <p class="field-hint">
-              在 <a href="https://www.steamgriddb.com/profile/preferences/api" target="_blank" rel="noopener">steamgriddb.com/profile/preferences/api</a>
-              登录后即可生成 API Key。自动匹配不准时，可在游戏卡片右键菜单里手动搜索并选择封面。
+              在 <a href="https://www.steamgriddb.com/profile/preferences/api" target="_blank" rel="noopener">steamgriddb.com</a>
+              生成 Key。自动匹配只在名称足够接近时才选图；匹配不到时在游戏上右键「SteamGridDB 搜索封面」手动挑。
             </p>
           </div>
 
           <div class="modal-section">
-            <label class="modal-label">刮削任务</label>
+            <label class="modal-label">RAWG<span class="opt">可选 · 英文简介兜底</span></label>
+            <div class="modal-input-row">
+              <input id="metaRAWGKey" type="password" placeholder="RAWG API Key（留空表示不修改）">
+            </div>
+            <p class="field-hint">
+              在 <a href="https://rawg.io/apidocs" target="_blank" rel="noopener">rawg.io/apidocs</a> 注册后可见 Key。
+              提供英文简介、发售日、开发商与横版背景图；不提供竖版封面。
+            </p>
+          </div>
+
+          <div class="modal-section">
+            <label class="modal-label">刮削状态</label>
+            <div class="meta-status" id="metaStatusBox">正在读取状态…</div>
             <div id="metaProgress" class="meta-progress hidden"></div>
             <div class="meta-actions">
               <button onclick="startScrape(false)" class="btn btn-secondary">刮削缺失项</button>
@@ -301,21 +300,17 @@ const indexHTML = `<!DOCTYPE html>
           </div>
 
           <div class="modal-section">
-            <label class="modal-label">TV 大屏素材<span class="opt">需要 SteamGridDB API Key</span></label>
+            <label class="modal-label">TV 大屏素材</label>
             <div id="heroProgress" class="meta-progress hidden"></div>
             <div class="meta-actions">
               <button onclick="fetchHeroes(false)" class="btn btn-secondary">补全 Hero 背景图</button>
               <button onclick="fetchHeroes(true)" class="btn btn-ghost">全部重新获取</button>
             </div>
-            <p class="field-hint">为缺少 16:9 横版背景的游戏，按名称从 SteamGridDB 取图并写回 <code>art_hero</code>。只补图片，不改动简介等文字字段；已有限速，约每 3 秒 10 张。</p>
           </div>
 
           <div class="modal-actions">
             <span id="metaSaveHint" class="meta-save-hint"></span>
-            <div class="settings-pane-actions">
-              <button onclick="closeSettingsModal()" class="btn btn-ghost">关闭</button>
-              <button onclick="saveMetaSettings()" class="btn btn-primary">保存设置</button>
-            </div>
+            <button onclick="saveMetaSettings()" class="btn btn-primary">保存设置</button>
           </div>
         </div>
       </div>
@@ -617,139 +612,6 @@ const indexHTML = `<!DOCTYPE html>
       }
     }
 
-    /* ============== SteamGridDB 手动匹配封面 ============== */
-    // 自动匹配按名称打分，日文名 / 缩写 / 同名续作总会失手；这里让用户自己搜、自己选。
-    let sgdbTargetGameId = 0;
-
-    function menuPickSGDB() {
-      closeContextMenu();
-      const id = currentContextGameId;
-      if (!id) return;
-      const game = games.find(g => g.id === id);
-      if (!game) return;
-
-      sgdbTargetGameId = id;
-      document.getElementById('sgdbModal').classList.remove('hidden');
-      document.getElementById('sgdbGames').innerHTML = '';
-      document.getElementById('sgdbGrids').innerHTML = '';
-      // SGDB 以英文条目为主，优先用 PKG 里的原名，中文名命中率很低
-      const query = (game.title || game.display_name || '').trim();
-      document.getElementById('sgdbQuery').value = query;
-      if (query) {
-        sgdbSearch();
-      } else {
-        setSGDBHint('输入游戏名称后回车搜索');
-      }
-    }
-
-    function closeSGDBModal() {
-      document.getElementById('sgdbModal').classList.add('hidden');
-    }
-
-    function setSGDBHint(text, isError) {
-      const el = document.getElementById('sgdbHint');
-      el.textContent = text || '';
-      el.style.color = isError ? 'var(--text-red)' : '';
-    }
-
-    async function sgdbSearch() {
-      const q = document.getElementById('sgdbQuery').value.trim();
-      if (!q) return;
-      const gamesBox = document.getElementById('sgdbGames');
-      const gridsBox = document.getElementById('sgdbGrids');
-      gamesBox.innerHTML = '';
-      gridsBox.innerHTML = '';
-      setSGDBHint('正在搜索…');
-      try {
-        const r = await fetch('/api/v1/sgdb/search?q=' + encodeURIComponent(q));
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) {
-          setSGDBHint(data.message || ('搜索失败: HTTP ' + r.status), true);
-          return;
-        }
-        const list = data.data || [];
-        if (!list.length) {
-          setSGDBHint('没有找到条目，换个名字再试（英文名命中率最高）', true);
-          return;
-        }
-        setSGDBHint('共 ' + list.length + ' 个条目，点一个查看它的封面');
-        gamesBox.innerHTML = list.map(item =>
-          '<button type="button" class="sgdb-game" data-id="' + item.id + '" data-name="' + esc(item.name) + '">' +
-          '<span class="name">' + esc(item.name) + '</span>' +
-          (item.year ? '<span class="year">' + item.year + '</span>' : '') +
-          (item.verified ? '<span class="verified">已验证</span>' : '') +
-          '</button>').join('');
-        gamesBox.querySelectorAll('.sgdb-game').forEach(btn => {
-          btn.addEventListener('click', () => {
-            gamesBox.querySelectorAll('.sgdb-game').forEach(b => b.classList.remove('is-active'));
-            btn.classList.add('is-active');
-            sgdbLoadGrids(Number(btn.dataset.id), btn.dataset.name);
-          });
-        });
-        // 只有一个候选就直接展开，省一次点击
-        if (list.length === 1) {
-          const only = gamesBox.querySelector('.sgdb-game');
-          if (only) only.click();
-        }
-      } catch (e) {
-        setSGDBHint('请求异常: ' + e, true);
-      }
-    }
-
-    async function sgdbLoadGrids(gameId, name) {
-      const box = document.getElementById('sgdbGrids');
-      box.innerHTML = '<div class="empty-state">正在读取封面…</div>';
-      setSGDBHint('已选择「' + name + '」，点封面即可应用');
-      try {
-        const r = await fetch('/api/v1/sgdb/grids?game_id=' + encodeURIComponent(gameId));
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) {
-          box.innerHTML = '';
-          setSGDBHint(data.message || ('读取封面失败: HTTP ' + r.status), true);
-          return;
-        }
-        const list = data.data || [];
-        if (!list.length) {
-          box.innerHTML = '';
-          setSGDBHint('这个条目没有竖版封面，换一个条目试试', true);
-          return;
-        }
-        box.innerHTML = list.map(g =>
-          '<button type="button" class="sgdb-grid" data-url="' + esc(g.url) + '" title="' + g.width + '×' + g.height + '">' +
-          '<img src="' + esc(g.thumb || g.url) + '" alt="" loading="lazy">' +
-          '</button>').join('');
-        box.querySelectorAll('.sgdb-grid').forEach(btn => {
-          btn.addEventListener('click', () => sgdbApply(btn.dataset.url, btn));
-        });
-      } catch (e) {
-        box.innerHTML = '';
-        setSGDBHint('请求异常: ' + e, true);
-      }
-    }
-
-    async function sgdbApply(url, btn) {
-      if (!sgdbTargetGameId) return;
-      if (btn) btn.classList.add('is-loading');
-      try {
-        const r = await fetch('/api/v1/games/' + sgdbTargetGameId + '/cover/sgdb', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: url })
-        });
-        if (!r.ok) {
-          setSGDBHint('应用失败: ' + (await r.text()), true);
-          if (btn) btn.classList.remove('is-loading');
-          return;
-        }
-        closeSGDBModal();
-        loadTimestamp = Date.now();
-        render();
-      } catch (e) {
-        setSGDBHint('请求异常: ' + e, true);
-        if (btn) btn.classList.remove('is-loading');
-      }
-    }
-
     async function menuDeleteCover() {
       closeContextMenu();
       if (!currentContextGameId) return;
@@ -830,7 +692,7 @@ const indexHTML = `<!DOCTYPE html>
 
         let dlcBadge = '';
         if (dlcCount > 0) {
-          // DLC 清单入口只在标题旁的 DLC(n) 徽标上：封面位置留给封面本身。
+          // DLC 清单只从 ID 旁边的徽标进入：封面上再压一个角标既挡图又重复。
           const dlcOpen = 'event.stopPropagation(); showDLCModal(\'' + titleID + '\', \'' + (g.title || '').replace(/'/g, "\\'") + '\')';
           dlcBadge = '<button onclick="' + dlcOpen + '" class="dlc-badge" title="查看 DLC 清单">DLC (' + dlcCount + ')</button>';
         }
@@ -940,26 +802,36 @@ const indexHTML = `<!DOCTYPE html>
       document.getElementById('dlcModal').classList.add('hidden');
     }
 
-    /* ============== 设置弹窗（存储 / 元数据） ============== */
+    /* ============== 设置弹窗（存储目录 / NAS / 元数据） ============== */
     let settingsTab = 'storage';
+    let nasLoaded = false;
 
-    function switchSettingsTab(name) {
-      settingsTab = name === 'meta' ? 'meta' : 'storage';
-      document.querySelectorAll('.settings-tab').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.tab === settingsTab);
-      });
-      document.getElementById('settingsTabStorage').classList.toggle('hidden', settingsTab !== 'storage');
-      document.getElementById('settingsTabMeta').classList.toggle('hidden', settingsTab !== 'meta');
-    }
-
-    async function openSettingsModal(tab) {
+    function openSettings(tab) {
       document.getElementById('settingsModal').classList.remove('hidden');
       switchSettingsTab(tab || 'storage');
+    }
+
+    function switchSettingsTab(tab) {
+      settingsTab = tab;
+      document.querySelectorAll('.settings-tab').forEach(b => {
+        b.classList.toggle('is-active', b.dataset.tab === tab);
+      });
+      ['storage', 'nas', 'meta'].forEach(name => {
+        const panel = document.getElementById('tab-' + name);
+        if (panel) panel.classList.toggle('hidden', name !== tab);
+      });
+      if (tab === 'storage') loadStorageSettings();
+      if (tab === 'nas') loadNAS();
+      if (tab === 'meta') { loadMetaSettings(); pollMetaStatus(); }
+    }
+
+    async function loadStorageSettings() {
       try {
         const res = await fetch('/api/v1/settings');
         const json = await res.json();
         document.getElementById('modalPs5Dir').value = json.ps5_dir || '';
         document.getElementById('modalPs4Dir').value = json.ps4_dir || '';
+        document.getElementById('modalPs3Dir').value = json.ps3_dir || '';
         document.getElementById('modalSwitchDir').value = json.switch_dir || '';
         const customContainer = document.getElementById('customDirsContainer');
         customContainer.innerHTML = '';
@@ -968,95 +840,6 @@ const indexHTML = `<!DOCTYPE html>
         }
       } catch (e) {
         alert('读取配置失败: ' + e);
-      }
-      loadNASMounts();
-      if (settingsTab === 'meta') {
-        bindMetaDirtyTracking();
-        await loadMetaSettings();
-        await pollMetaStatus();
-      }
-    }
-
-    /* ---------- 已连接的 NAS ---------- */
-
-    const NAS_FS_LABEL = { cifs: 'SMB', smbfs: 'SMB', nfs: 'NFS', nfs4: 'NFS' };
-
-    async function loadNASMounts() {
-      const box = document.getElementById('nasMountList');
-      if (!box) return;
-      box.innerHTML = '<div class="empty-state">正在检测…</div>';
-      try {
-        const r = await fetch('/api/v1/storage/mounts');
-        const json = await r.json();
-        const list = json.data || [];
-        if (!list.length) {
-          box.innerHTML = '<div class="empty-state">没有检测到已挂载的网络共享。把 NAS 的共享挂到本机后刷新，或点下方「扫描局域网」。</div>';
-          return;
-        }
-        box.innerHTML = list.map(item => {
-          const fs = NAS_FS_LABEL[(item.fstype || '').toLowerCase()] || (item.fstype || '').toUpperCase();
-          const used = item.game_dir ? '<span class="nas-tag">当前使用中</span>' : '';
-          // IP 一定在第一位：用户要的就是「名称 + 局域网 IP」。解析不出地址时
-          // 明说，而不是拿主机名冒充 IP。
-          const meta = [item.server || 'IP 未知', item.share || '', fs].filter(Boolean).join(' · ');
-          return '<div class="nas-item">' +
-            '<div class="nas-main">' +
-            '  <div class="nas-title">' + esc(item.name || item.share) + used + '</div>' +
-            '  <div class="nas-sub">' + esc(meta) + '</div>' +
-            '  <div class="nas-path">' + esc(item.mountpoint) + '</div>' +
-            '</div>' +
-            '<div class="nas-actions">' +
-            '  <button type="button" class="btn btn-ghost btn-xs" onclick="useMountPath(\'modalPs5Dir\',\'' + esc(item.mountpoint) + '\')">PS5</button>' +
-            '  <button type="button" class="btn btn-ghost btn-xs" onclick="useMountPath(\'modalPs4Dir\',\'' + esc(item.mountpoint) + '\')">PS4</button>' +
-            '  <button type="button" class="btn btn-ghost btn-xs" onclick="useMountPath(\'modalSwitchDir\',\'' + esc(item.mountpoint) + '\')">Switch</button>' +
-            '</div>' +
-            '</div>';
-        }).join('');
-      } catch (e) {
-        box.innerHTML = '<div class="empty-state" style="color:var(--text-red);">检测失败: ' + esc(e.message) + '</div>';
-      }
-    }
-
-    function useMountPath(inputId, path) {
-      const el = document.getElementById(inputId);
-      if (!el) return;
-      el.value = path;
-      el.focus();
-    }
-
-    async function scanLAN() {
-      const btn = document.getElementById('nasScanBtn');
-      const hint = document.getElementById('nasScanHint');
-      const box = document.getElementById('nasScanList');
-      btn.disabled = true;
-      hint.textContent = '正在扫描局域网…';
-      box.innerHTML = '';
-      try {
-        const r = await fetch('/api/v1/storage/scan');
-        const json = await r.json().catch(() => ({}));
-        if (!r.ok) {
-          hint.textContent = json.message || ('扫描失败: HTTP ' + r.status);
-          return;
-        }
-        const list = json.data || [];
-        hint.textContent = '网段 ' + (json.cidr || '') + '：发现 ' + list.length + ' 台设备';
-        if (!list.length) {
-          box.innerHTML = '<div class="empty-state">没有发现开着 SMB / NFS 的设备。确认 NAS 与服务器在同一网段。</div>';
-          return;
-        }
-        box.innerHTML = list.map(d => {
-          const ports = (d.ports || []).map(p => p === 445 ? 'SMB' : p === 2049 ? 'NFS' : p).join(' / ');
-          return '<div class="nas-item">' +
-            '<div class="nas-main">' +
-            '  <div class="nas-title">' + esc(d.name || d.ip) + '</div>' +
-            '  <div class="nas-sub">' + esc(d.ip) + ' · ' + esc(ports) + '</div>' +
-            '</div>' +
-            '</div>';
-        }).join('');
-      } catch (e) {
-        hint.textContent = '扫描异常: ' + e.message;
-      } finally {
-        btn.disabled = false;
       }
     }
 
@@ -1076,7 +859,7 @@ const indexHTML = `<!DOCTYPE html>
     }
 
     function closeSettingsModal() {
-      if (metaDirty && !confirm('元数据设置有未保存的修改，关闭后修改将丢失。\n仍要关闭？')) return;
+      if (metaDirty && !confirm('有未保存的元数据设置，关闭后修改将丢失。\n仍要关闭？')) return;
       if (metaPollTimer) { clearTimeout(metaPollTimer); metaPollTimer = null; }
       document.getElementById('settingsModal').classList.add('hidden');
       setMetaDirty(false);
@@ -1092,6 +875,7 @@ const indexHTML = `<!DOCTYPE html>
       const data = {
         ps5_dir: document.getElementById('modalPs5Dir').value.trim(),
         ps4_dir: document.getElementById('modalPs4Dir').value.trim(),
+        ps3_dir: document.getElementById('modalPs3Dir').value.trim(),
         switch_dir: document.getElementById('modalSwitchDir').value.trim(),
         custom_dirs: customDirs
       };
@@ -1105,6 +889,184 @@ const indexHTML = `<!DOCTYPE html>
         setTimeout(loadGames, 1000);
       } else {
         alert('保存设置失败');
+      }
+    }
+
+    /* ============== NAS 设备 ============== */
+    async function loadNAS() {
+      const box = document.getElementById('nasList');
+      if (!box) return;
+      try {
+        const r = await fetch('/api/v1/nas');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        renderNAS(await r.json());
+        nasLoaded = true;
+      } catch (e) {
+        box.innerHTML = '<div class="empty-state" style="color:var(--text-red);">读取失败：' + esc(String(e)) + '</div>';
+      }
+    }
+
+    async function scanNAS() {
+      const box = document.getElementById('nasList');
+      box.innerHTML = '<div class="empty-state">正在扫描局域网…（最多 20 秒）</div>';
+      try {
+        const r = await fetch('/api/v1/nas/scan', { method: 'POST' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        renderNAS(await r.json());
+        nasLoaded = true;
+      } catch (e) {
+        box.innerHTML = '<div class="empty-state" style="color:var(--text-red);">扫描失败：' + esc(String(e)) + '</div>';
+      }
+    }
+
+    // 已连接的共享排前面（名称 + IP + 共享名 + 挂载点），
+    // 扫描到但没挂载的设备放后面，两者都不重复显示。
+    function renderNAS(data) {
+      const box = document.getElementById('nasList');
+      const mounted = (data && data.mounted) || [];
+      const devices = (data && data.devices) || [];
+      const mountedIPs = new Set(mounted.map(m => m.ip));
+      const others = devices.filter(d => !mountedIPs.has(d.ip));
+      // 挂载表里多半只写了 IP，设备名要从 devices（NetBIOS 查到的）里借。
+      const nameByIP = new Map(devices.map(d => [d.ip, d.name]));
+
+      let html = '';
+      if (mounted.length) {
+        html += '<div class="nas-section-title">已连接</div>';
+        html += mounted.map(m => {
+          const host = (m.server && m.server !== m.ip) ? m.server : (nameByIP.get(m.ip) || '');
+          const name = host || 'NAS';
+          return '<div class="nas-item">' +
+            '<div class="nas-main">' +
+            '  <div class="nas-name">' + esc(name) + '<span class="nas-badge is-on">已连接</span></div>' +
+            '  <div class="nas-addr">' + esc(m.ip) + ' · ' + esc(m.export) + ' · ' + esc((m.fstype || '').toUpperCase()) + '</div>' +
+            '  <div class="nas-path">' + esc(m.mount_point) + '</div>' +
+            '</div>' +
+            '<button class="btn btn-secondary" data-path="' + esc(m.mount_point) + '" onclick="useNASPath(this.dataset.path)">用作 PS5 目录</button>' +
+            '</div>';
+        }).join('');
+      }
+      if (others.length) {
+        html += '<div class="nas-section-title">局域网内发现</div>';
+        html += others.map(d => {
+          const services = (d.services || []).map(s => String(s).toUpperCase()).join(' / ');
+          return '<div class="nas-item">' +
+            '<div class="nas-main">' +
+            '  <div class="nas-name">' + esc(d.name || '未命名设备') + '<span class="nas-badge">未连接</span></div>' +
+            '  <div class="nas-addr">' + esc(d.ip) + (services ? ' · ' + esc(services) : '') + '</div>' +
+            '</div>' +
+            '</div>';
+        }).join('');
+      }
+      if (!html) {
+        html = '<div class="empty-state">还没有发现 NAS。确认游戏目录已挂载，或点「扫描局域网」。</div>';
+      }
+      box.innerHTML = html;
+    }
+
+    function useNASPath(path) {
+      if (!path) return;
+      document.getElementById('modalPs5Dir').value = path;
+      switchSettingsTab('storage');
+    }
+
+    /* ============== SteamGridDB 手动选图 ============== */
+    let sgdbGameId = null;
+
+    function menuSGDB() {
+      const id = currentContextGameId;
+      closeContextMenu();
+      if (id) openSGDB(id);
+    }
+
+    function openSGDB(gameId) {
+      sgdbGameId = gameId;
+      const g = games.find(x => x.id === gameId);
+      document.getElementById('sgdbQuery').value = (g && (g.title || (g.meta && g.meta.name_cn))) || '';
+      document.getElementById('sgdbGames').innerHTML = '';
+      document.getElementById('sgdbGrids').innerHTML = '';
+      document.getElementById('sgdbHint').textContent = '';
+      document.getElementById('sgdbModal').classList.remove('hidden');
+      sgdbSearch();
+    }
+
+    function closeSGDBModal() {
+      document.getElementById('sgdbModal').classList.add('hidden');
+      sgdbGameId = null;
+    }
+
+    async function sgdbSearch() {
+      const q = document.getElementById('sgdbQuery').value.trim();
+      const gamesBox = document.getElementById('sgdbGames');
+      const gridsBox = document.getElementById('sgdbGrids');
+      gridsBox.innerHTML = '';
+      if (!q || !sgdbGameId) return;
+      gamesBox.innerHTML = '<div class="empty-state">正在搜索…</div>';
+      try {
+        const r = await fetch('/api/v1/games/' + sgdbGameId + '/sgdb/search?q=' + encodeURIComponent(q));
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          gamesBox.innerHTML = '<div class="empty-state" style="color:var(--text-red);">' + esc(j.message || ('HTTP ' + r.status)) + '</div>';
+          return;
+        }
+        const list = j.data || [];
+        if (!list.length) {
+          gamesBox.innerHTML = '<div class="empty-state">没有匹配到条目，换个英文名试试。</div>';
+          return;
+        }
+        gamesBox.innerHTML = list.map(g =>
+          '<button class="sgdb-game" data-id="' + g.id + '" onclick="sgdbLoadGrids(this.dataset.id)">' +
+            esc(g.name) + (g.year ? '<span class="sgdb-year">' + g.year + '</span>' : '') +
+          '</button>').join('');
+      } catch (e) {
+        gamesBox.innerHTML = '<div class="empty-state">搜索失败：' + esc(String(e)) + '</div>';
+      }
+    }
+
+    async function sgdbLoadGrids(gameId) {
+      const box = document.getElementById('sgdbGrids');
+      box.innerHTML = '<div class="empty-state">正在读取封面…</div>';
+      try {
+        const r = await fetch('/api/v1/games/' + sgdbGameId + '/sgdb/grids?game_id=' + encodeURIComponent(gameId));
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          box.innerHTML = '<div class="empty-state">' + esc(j.message || '读取失败') + '</div>';
+          return;
+        }
+        const grids = j.data || [];
+        if (!grids.length) {
+          box.innerHTML = '<div class="empty-state">该条目没有竖版封面。</div>';
+          return;
+        }
+        box.innerHTML = grids.map(g =>
+          '<button class="sgdb-grid" data-url="' + esc(g.url) + '" onclick="sgdbApply(this.dataset.url)">' +
+            '<img src="' + esc(g.thumb) + '" alt="" loading="lazy">' +
+          '</button>').join('');
+      } catch (e) {
+        box.innerHTML = '<div class="empty-state">读取失败：' + esc(String(e)) + '</div>';
+      }
+    }
+
+    async function sgdbApply(url) {
+      const hint = document.getElementById('sgdbHint');
+      hint.textContent = '正在应用…';
+      try {
+        const r = await fetch('/api/v1/games/' + sgdbGameId + '/sgdb/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: url })
+        });
+        if (!r.ok) {
+          const j = await r.json().catch(() => ({}));
+          hint.textContent = '应用失败：' + (j.message || ('HTTP ' + r.status));
+          return;
+        }
+        hint.textContent = '已应用';
+        loadTimestamp = Date.now();
+        render();
+        setTimeout(closeSGDBModal, 400);
+      } catch (e) {
+        hint.textContent = '应用失败：' + e;
       }
     }
 
@@ -1571,7 +1533,7 @@ const indexHTML = `<!DOCTYPE html>
       document.getElementById('gameModal').classList.add('hidden');
     }
 
-    /* ============== 元数据刮削设置（设置弹窗的「元数据」页） ============== */
+    /* ============== 元数据刮削模态框 ============== */
     let metaPollTimer = null;
     // 是否有未保存的修改：关闭时提醒，避免「填了 Key 直接点关闭」导致设置没生效
     let metaDirty = false;
@@ -1585,23 +1547,19 @@ const indexHTML = `<!DOCTYPE html>
       hint.classList.toggle('is-dirty', dirty);
     }
 
-    // 只监听元数据页：存储页的输入不该被标成「元数据未保存」
-    function bindMetaDirtyTracking() {
+    // 元数据设置是设置弹窗里的一个标签页，不再单独开窗。
+    function bindMetaDirty() {
       if (metaBound) return;
-      const pane = document.getElementById('settingsTabMeta');
-      if (!pane) return;
-      // input 覆盖文本框、change 覆盖复选框；程序化赋值不触发事件，不会误标脏
-      pane.addEventListener('input', () => setMetaDirty(true));
-      pane.addEventListener('change', () => setMetaDirty(true));
+      const box = document.getElementById('tab-meta');
+      if (!box) return;
+      // input 覆盖文本框、change 覆盖复选框；下面的程序化赋值不触发事件，所以不会误标脏
+      box.addEventListener('input', () => setMetaDirty(true));
+      box.addEventListener('change', () => setMetaDirty(true));
       metaBound = true;
     }
 
-    // 深链 ?meta=1 仍按「打开元数据设置」处理
-    async function openMetaModal() {
-      await openSettingsModal('meta');
-    }
-
     async function loadMetaSettings() {
+      bindMetaDirty();
       try {
         const r = await fetch('/api/v1/metadata/settings');
         const s = await r.json();
@@ -1717,29 +1675,17 @@ const indexHTML = `<!DOCTYPE html>
       heroTimer = setInterval(tick, 1500);
     }
 
-    // 免 Key 标记直接取后端返回的 free 字段：前端另存一份映射表只会和真实配置走偏。
+    // 只留「刮到了多少」这一行：数据源开关就在上面，再列一遍清单只是重复。
     function renderMetaStatus(data) {
       const box = document.getElementById('metaStatusBox');
-      const p = data.pipeline;
       const st = data.stats || {};
-      if (p) {
-        const srcLine = (s) => {
-          return '<div class="meta-src-line">' +
-            '<span class="' + (s.enabled ? 'dot-on' : 'dot-off') + '"></span>' +
-            esc(s.name) +
-            '<span class="src-tag' + (s.free ? ' free' : '') + '">' + (s.free ? '免 Key' : '需 Key') + '</span>' +
-            '</div>';
-        };
-
-        box.innerHTML =
-          '<div class="meta-stats">' +
-          '  <span>共 ' + (st.total || 0) + ' 个本体</span>' +
-          '  <span>已刮削 ' + (st.scraped || 0) + '</span>' +
-          '  <span>有简介 ' + (st.with_summary || 0) + '</span>' +
-          '  <span>有素材 ' + (st.with_artwork || 0) + '</span>' +
-          '</div>' +
-          '<div class="meta-src-list">' + (p.sources || []).map(srcLine).join('') + '</div>';
-      }
+      box.innerHTML =
+        '<div class="meta-stats">' +
+        '  <span>共 ' + (st.total || 0) + ' 个本体</span>' +
+        '  <span>已刮削 ' + (st.scraped || 0) + '</span>' +
+        '  <span>有简介 ' + (st.with_summary || 0) + '</span>' +
+        '  <span>有素材 ' + (st.with_artwork || 0) + '</span>' +
+        '</div>';
 
       const progEl = document.getElementById('metaProgress');
       const prog = data.progress;
@@ -1809,12 +1755,8 @@ const indexHTML = `<!DOCTYPE html>
       };
       setTimeout(() => tryOpen(10), 500);
     }
-    // 深链：?settings=storage|meta 直接打开设置页；?meta=1 为旧链接，仍打开元数据页
-    const urlSettings = (qs.get('settings') || '').toLowerCase();
-    if (urlSettings === 'storage' || urlSettings === '1') {
-      setTimeout(() => openSettingsModal('storage'), 500);
-    } else if (urlSettings === 'meta' || qs.get('meta') === '1') {
-      setTimeout(openMetaModal, 500);
+    if (qs.get('meta') === '1') {
+      setTimeout(() => openSettings('meta'), 700);
     }
   </script>
 </body>
