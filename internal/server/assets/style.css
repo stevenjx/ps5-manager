@@ -1028,7 +1028,9 @@ h1, h2, h3, h4, p { margin: 0; }
 
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 
-.detail-body { padding: 18px 22px 24px; max-height: 54vh; overflow-y: auto; }
+/* 正文吃掉弹窗剩下的高度并自己滚动：写死 max-height 会让 16:9 大图差几像素放不下，
+   看起来像被切掉一角 */
+.detail-body { flex: 1 1 auto; min-height: 0; padding: 18px 22px 24px; overflow-y: auto; }
 
 .detail-section-title {
   margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em;
@@ -1042,32 +1044,33 @@ h1, h2, h3, h4, p { margin: 0; }
 
 .dg-wrap { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
 
-/* 主图：16:9，高度受弹窗限制，点击进全屏看完整画面 */
+/* 主图：16:9 圆角卡片，图片铺满整块（对齐 PlayStation 官网的媒体块：
+   没有描边、四角圆润、图片按 cover 裁切，不留黑边） */
 .dg-stage {
   position: relative;
+  width: 100%;
   aspect-ratio: 16 / 9;
-  max-height: 38vh;
-  border-radius: var(--r-md);
+  border-radius: 14px;
   overflow: hidden;
   background: #0b0e14;
-  border: 1px solid var(--border-soft);
   cursor: zoom-in;
 }
-.dg-main { width: 100%; height: 100%; object-fit: contain; display: block; }
-.dg-main.is-video { object-fit: contain; background: #000; }
+.dg-main { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dg-main.is-video { background: #000; }
 
 .dg-nav {
   position: absolute; top: 50%; transform: translateY(-50%);
-  width: 36px; height: 36px; display: grid; place-items: center;
+  width: 44px; height: 44px; display: grid; place-items: center;
   border-radius: 999px; border: 0; cursor: pointer;
-  background: rgba(0, 0, 0, 0.58); color: #fff;
-  font-size: 22px; line-height: 1;
-  opacity: 0; transition: opacity 0.18s, background 0.18s;
+  background: rgba(255, 255, 255, 0.92); color: #101014;
+  font-size: 24px; line-height: 1;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  opacity: 0.9; transition: opacity 0.18s, background 0.18s, transform 0.18s;
 }
-.dg-stage:hover .dg-nav { opacity: 0.95; }
-.dg-nav:hover { background: rgba(0, 0, 0, 0.82); }
-.dg-nav.is-prev { left: 10px; }
-.dg-nav.is-next { right: 10px; }
+.dg-stage:hover .dg-nav { opacity: 1; }
+.dg-nav:hover { background: #fff; transform: translateY(-50%) scale(1.06); }
+.dg-nav.is-prev { left: 12px; }
+.dg-nav.is-next { right: 12px; }
 
 .dg-count, .dg-badge {
   position: absolute; bottom: 10px;
