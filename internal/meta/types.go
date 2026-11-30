@@ -159,6 +159,37 @@ func normalizeName(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+// nameMatchThreshold 名称匹配的最低接受分（0-100）。
+//
+// 与 Bangumi 一致按「覆盖率」折算，而不是「只要包含就算命中」：
+// 候选 "007" 对关键词 "007 First Light" 只有 20 分，必须判为误配。
+// 封面张冠李戴比没有封面更糟——错的封面会被缓存下来，用户只能手动删。
+const nameMatchThreshold = 50
+
+// nameCoverageScore 计算候选名与关键词的匹配分（0-100），两者需已规范化。
+//
+// 精确匹配 100；包含关系按 100 × 短/长 折算；其余按词元重合度。
+// 两种包含/重合算法取较大值，兼容「副标题不同」与「词序不同」两类情况。
+func nameCoverageScore(candidate, want string) float64 {
+	if candidate == "" || want == "" {
+		return 0
+	}
+	if candidate == want {
+		return 100
+	}
+	overlap := 100 * tokenOverlap(candidate, want)
+	if strings.Contains(candidate, want) || strings.Contains(want, candidate) {
+		short, long := len(candidate), len(want)
+		if short > long {
+			short, long = long, short
+		}
+		if coverage := 100 * float64(short) / float64(long); coverage > overlap {
+			return coverage
+		}
+	}
+	return overlap
+}
+
 // ---------- 目标平台与哈希策略 ----------
 
 // Target 一个待刮削目标（由 scanner 组装）

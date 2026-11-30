@@ -79,10 +79,18 @@ func (h *ServerHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/browse", h.handleBrowse)
 	mux.HandleFunc("/api/v1/progress", h.handleProgress)
 
+	// 存储（NAS）检测：已挂载共享 + 局域网扫描
+	mux.HandleFunc("/api/v1/storage/mounts", h.handleStorageMounts)
+	mux.HandleFunc("/api/v1/storage/scan", h.handleStorageScan)
+
 	// 元数据刮削
 	mux.HandleFunc("/api/v1/metadata/status", h.handleMetadataStatus)
 	mux.HandleFunc("/api/v1/metadata/settings", h.handleMetadataSettings)
 	mux.HandleFunc("/api/v1/metadata/scrape", h.handleScrapeAll)
+
+	// SteamGridDB 手动匹配封面（自动匹配失败时的兜底）
+	mux.HandleFunc("/api/v1/sgdb/search", h.handleSGDBSearch)
+	mux.HandleFunc("/api/v1/sgdb/grids", h.handleSGDBGrids)
 
 	// Overdrive 专属协议（只读，只暴露 PS5 / PS4）
 	h.registerOverdriveRoutes(mux)
@@ -468,6 +476,10 @@ func (h *ServerHandler) handleGameResource(w http.ResponseWriter, r *http.Reques
 		case "cover":
 			if len(parts) == 3 && parts[2] == "fetch" {
 				h.handleOnlineCoverFetch(w, r, game)
+				return
+			}
+			if len(parts) == 3 && parts[2] == "sgdb" {
+				h.handleCoverFromSGDB(w, r, id)
 				return
 			}
 			h.handleCoverUploadOrDelete(w, r, game, id)

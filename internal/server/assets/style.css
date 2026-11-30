@@ -326,10 +326,6 @@ h1, h2, h3, h4, p { margin: 0; }
   object-fit: cover;
   object-position: center center;
 }
-.game-grid.mode-icon .dlc-corner {
-  bottom: 8px;
-  left: 8px;
-}
 
 /* ============== Switch 卡片 ============== */
 /* Switch 的图片来源有三种：2:3 竖版封面、16:9 官方横幅、1:1 方形图标。
@@ -416,32 +412,6 @@ h1, h2, h3, h4, p { margin: 0; }
   pointer-events: none;
 }
 .icon-container:hover img { transform: scale(1.05); }
-
-.dlc-corner {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  font-size: 10px;
-  background: rgba(30, 58, 138, 0.92);
-  color: #bfdbfe;
-  border: 1px solid rgba(96, 165, 250, 0.45);
-  padding: 3px 10px;
-  border-radius: 6px;
-  font-weight: 700;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
-  letter-spacing: 0.02em;
-  /* 角标是 DLC 清单的入口之一，需要可点击 */
-  cursor: pointer;
-  z-index: 3;
-  transition: background 0.15s ease, transform 0.15s ease;
-}
-
-.dlc-corner:hover {
-  background: rgba(37, 99, 235, 0.98);
-  transform: translateY(-1px);
-}
 
 .card-body {
   padding: 14px 14px 16px;
@@ -1205,18 +1175,7 @@ h1, h2, h3, h4, p { margin: 0; }
   .header-actions .btn { flex: 1; }
 }
 
-/* ---------- 元数据弹窗：免 Key 说明 ---------- */
-.meta-nokey {
-  display: flex; gap: 10px; align-items: flex-start;
-  padding: 11px 13px; margin-bottom: 14px;
-  background: rgba(52, 211, 153, 0.08);
-  border: 1px solid rgba(52, 211, 153, 0.30);
-  border-radius: var(--r-md);
-  font-size: 12px; line-height: 1.65; color: #a7e8cd;
-}
-.meta-nokey b { color: #6ee7b7; }
-.meta-nokey .nokey-icon { flex-shrink: 0; font-size: 14px; line-height: 1.4; }
-
+/* ---------- 元数据弹窗：数据源列表 ---------- */
 .meta-src-line .src-tag {
   margin-left: auto; font-size: 10px; padding: 1px 7px; border-radius: var(--r-full);
   border: 1px solid var(--border-soft); color: var(--text-faint);
@@ -1232,22 +1191,10 @@ h1, h2, h3, h4, p { margin: 0; }
 }
 .field-hint a { color: var(--text-blue); text-decoration: none; }
 .field-hint a:hover { text-decoration: underline; }
-
-/* ---------- 元数据弹窗：当前模式提示 ---------- */
-.meta-mode {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-  margin-bottom: 10px; font-size: 12px; color: var(--text-dim);
+/* 复选框后面的一句补充说明，比单独占一行更省空间 */
+.field-inline-hint {
+  margin-left: 6px; font-size: 11px; color: var(--text-faint); font-weight: 400;
 }
-.meta-mode.ok {
-  color: #a7e8cd;
-}
-.meta-mode b { color: #6ee7b7; }
-.chip-ok, .chip-off {
-  font-size: 10.5px; padding: 2px 8px; border-radius: var(--r-full);
-  border: 1px solid var(--border-soft);
-}
-.chip-ok { color: #6ee7b7; border-color: rgba(52,211,153,0.35); background: rgba(52,211,153,0.08); }
-.chip-off { color: var(--text-faint); }
 
 /* ---------- 头部：TV 大屏模式入口 ---------- */
 .btn-tv {
@@ -1262,3 +1209,111 @@ h1, h2, h3, h4, p { margin: 0; }
   transform: translateY(-1px);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55), 0 10px 26px rgba(120, 170, 255, 0.42);
 }
+
+/* ---------- SteamGridDB 手动匹配封面 ---------- */
+/* 搜索框固定、结果列表与封面各自滚动：弹窗整体不滚，选完条目立刻能看到封面。 */
+#sgdbModal .modal { height: min(820px, 92vh); }
+#sgdbModal .modal-body {
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.sgdb-games {
+  display: flex; flex-direction: column; gap: 6px;
+  max-height: 20vh; overflow-y: auto; margin-top: 10px;
+}
+.sgdb-game {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border-radius: var(--r-md);
+  background: var(--bg-input-dim); border: 1px solid var(--border-soft);
+  color: var(--text); font-size: 12.5px; text-align: left; cursor: pointer;
+  font-family: inherit; transition: border-color 0.15s ease, background 0.15s ease;
+}
+.sgdb-game:hover { border-color: rgba(96, 165, 250, 0.55); }
+.sgdb-game.is-active { border-color: #3b82f6; background: rgba(59, 130, 246, 0.12); }
+.sgdb-game .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sgdb-game .year { color: var(--text-faint); font-size: 11px; }
+.sgdb-game .verified {
+  font-size: 10px; color: #6ee7b7; padding: 1px 6px;
+  border: 1px solid rgba(52, 211, 153, 0.35); border-radius: var(--r-full);
+}
+
+.sgdb-grids {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px; margin-top: 12px;
+  flex: 1; min-height: 0; overflow-y: auto;
+  /* 容器高度固定时，auto 行会被压到 min-content（overflow:hidden 的项就是 0），
+     封面会塌成十几像素并互相重叠；max-content 锁住行高，超出部分交给滚动。 */
+  grid-auto-rows: max-content;
+  align-content: start;
+}
+/* aspect-ratio 放 button 上不生效（按钮没有内在高度，行高会塌成几十像素、
+   封面互相重叠），所以让 button 包裹 img，比例由 img 决定。 */
+.sgdb-grid {
+  position: relative; padding: 0; display: block; line-height: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px; overflow: hidden; cursor: pointer;
+  background: var(--bg-input-dim);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.sgdb-grid img {
+  width: 100%; height: auto; aspect-ratio: 2 / 3;
+  object-fit: cover; display: block;
+}
+.sgdb-grid:hover { border-color: #3b82f6; transform: translateY(-2px); }
+.sgdb-grid.is-loading::after {
+  content: '应用中…'; position: absolute; inset: 0; display: flex;
+  align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.62); color: #fff; font-size: 11px;
+}
+
+/* ---------- 设置弹窗：标签页 ---------- */
+.settings-tabs {
+  display: flex; gap: 6px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.settings-tab {
+  padding: 9px 14px; margin-bottom: -1px;
+  background: none; border: none; border-bottom: 2px solid transparent;
+  color: var(--text-mute); font-size: 12.5px; font-weight: 600;
+  font-family: inherit; cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.settings-tab:hover { color: var(--text); }
+.settings-tab.active { color: #fff; border-bottom-color: #3b82f6; }
+.settings-pane.hidden { display: none; }
+.settings-pane .modal-actions { justify-content: space-between; }
+.settings-pane-actions { display: flex; gap: 8px; }
+
+/* 设置内容（NAS 列表 + 三个平台目录 + 刮削开关）比 540px 高，单独放宽，
+   存储页一屏能看全，不用滚到一半找「保存配置」。 */
+#settingsModal .modal { height: min(720px, 85vh); }
+
+/* ---------- 设置弹窗：NAS 列表 ---------- */
+.nas-list { display: flex; flex-direction: column; gap: 8px; }
+.nas-scan-row { display: flex; align-items: center; gap: 10px; }
+.nas-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px;
+  background: var(--bg-input-dim);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+}
+.nas-main { flex: 1; min-width: 0; }
+.nas-title {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; font-weight: 700; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.nas-sub { margin-top: 2px; font-size: 11px; color: var(--text-mute); }
+.nas-path {
+  margin-top: 2px; font-size: 11px; color: var(--text-faint);
+  font-family: ui-monospace, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.nas-tag {
+  font-size: 10px; font-weight: 600; color: #6ee7b7;
+  padding: 1px 7px; border-radius: var(--r-full);
+  border: 1px solid rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.08);
+}
+.nas-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.btn-xs { padding: 4px 10px !important; font-size: 11px !important; }

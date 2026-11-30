@@ -299,6 +299,22 @@ func (p *Pipeline) FetchCoverBytes(ctx context.Context, name string) ([]byte, er
 	return data, nil
 }
 
+// SGDBSearch 搜索 SteamGridDB 条目（界面手动匹配封面用）。
+func (p *Pipeline) SGDBSearch(ctx context.Context, term string) ([]SGDBGame, error) {
+	if p == nil || !p.sgdb.Enabled() {
+		return nil, errors.New("未配置 SteamGridDB API Key")
+	}
+	return p.sgdb.SearchGames(ctx, term)
+}
+
+// SGDBGrids 列出某条目的竖版封面候选（界面手动匹配封面用）。
+func (p *Pipeline) SGDBGrids(ctx context.Context, gameID int) ([]SGDBGrid, error) {
+	if p == nil || !p.sgdb.Enabled() {
+		return nil, errors.New("未配置 SteamGridDB API Key")
+	}
+	return p.sgdb.Grids(ctx, gameID)
+}
+
 // FetchImage 下载一张图片（供上层把刮削到的封面缓存到本地封面目录复用）。
 // 返回的数据已校验确为图片格式。
 func FetchImage(ctx context.Context, cfg Config, rawURL string) ([]byte, error) {
@@ -342,8 +358,6 @@ func (p *Pipeline) Status() map[string]any {
 		"bangumi_enabled":  p.bangumi.Enabled(),
 		"rawg_key":         Mask(p.cfg.RAWGAPIKey),
 		"sgdb_key":         Mask(p.cfg.SteamGridDBKey),
-		"language":         p.cfg.Language,
-		"region":           p.cfg.Region,
 		"concurrency":      p.cfg.Concurrency,
 		"priority":         []string{"gamelist", "bangumi", "titledb", "hasheous", "rawg", "sgdb"},
 		"hash_platforms":   []string{"ps3"},

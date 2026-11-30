@@ -95,7 +95,6 @@ func main() {
 		log.Printf("[Meta] 元数据刮削: enabled=%v bangumi=%v titledb=%v rawg=%v steamgriddb=%v hasheous=%v",
 			pc.Enabled, pc.BangumiEnabled, pc.TitleDBEnabled, pc.HasRAWG(), pc.HasSGDB(),
 			pc.HasheousEnabled)
-		log.Printf("[Meta] 语言优先级=%v 地区优先级=%v", pc.Language, pc.Region)
 		if !pc.HasRAWG() && !pc.HasSGDB() {
 			log.Printf("[Meta] 未配置 RAWG / SteamGridDB 凭证；中文名与中文简介由免 Key 数据源提供（gamelist.xml / Bangumi / Switch TitleDB）")
 		} else if !pc.HasRAWG() {

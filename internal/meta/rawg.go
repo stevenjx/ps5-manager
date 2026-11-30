@@ -231,23 +231,16 @@ func pickBestRAWG(games []rawgGame, want, platform string) *rawgGame {
 
 // rawgScore 综合名称相似度与平台命中打分。
 //
+// 名称不达标（低于 nameMatchThreshold）的候选直接淘汰：RAWG 的搜索对任何词都会
+// 返回结果，靠平台 / 简介 / 背景图这些「存在性加分」就能把一个毫不相干的条目顶上来，
+// 于是简介与开发商全部张冠李戴。先用名称把关，再让加分项在合格候选之间排序。
+//
 // RAWG 没有 IGDB 的 game.category 字段，无法显式区分本体 / DLC，
 // 因此这里不做分类降权，只按名称与平台判定。
 func rawgScore(g *rawgGame, wantNorm string, platID int, hasPlat bool) float64 {
-	gotNorm := normalizeName(g.Name)
-
-	var score float64
-	switch {
-	case gotNorm == "" || wantNorm == "":
-		score = 0
-	case gotNorm == wantNorm:
-		score = 100
-	case strings.HasPrefix(gotNorm, wantNorm) || strings.HasPrefix(wantNorm, gotNorm):
-		score = 80
-	case strings.Contains(gotNorm, wantNorm) || strings.Contains(wantNorm, gotNorm):
-		score = 65
-	default:
-		score = 40 * tokenOverlap(wantNorm, gotNorm) // 0..40
+	score := nameCoverageScore(normalizeName(g.Name), wantNorm)
+	if score < nameMatchThreshold {
+		return math.Inf(-1)
 	}
 
 	// 平台命中加成（软性，不做硬过滤，避免漏匹配）

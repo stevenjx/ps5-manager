@@ -56,11 +56,6 @@ type Config struct {
 	// 这是整条链路里最快的一环：纯本地文件读取，零网络、零延迟、免 Key。
 	OverdriveDir string
 
-	// Language 语言优先级（RomM LANGUAGES 的 ISO 码）
-	Language []string
-	// Region 地区优先级（RomM REGION_NAME_TO_PROVIDER_SHORTCODE 的 shortcode）
-	Region []string
-
 	// Concurrency 并发刮削数
 	Concurrency int
 	// Timeout 单次外部请求超时
@@ -82,8 +77,6 @@ func DefaultConfig() Config {
 		RAWGURL:           DefaultRAWGURL,
 		BangumiURL:        DefaultBangumiURL,
 		SwitchTitleDBURLs: []string{DefaultSwitchTitleDBURL},
-		Language:          []string{"zh", "en"},
-		Region:            []string{"cn", "us", "eu", "jp", "wor"},
 		Concurrency:       4,
 		Timeout:           20 * time.Second,
 		CacheDir:          "meta-cache",
@@ -115,12 +108,6 @@ func ConfigFromEnv() Config {
 	}
 	if v := envList("SWITCH_TITLEDB_URLS"); len(v) > 0 {
 		c.SwitchTitleDBURLs = v
-	}
-	if v := envList("METADATA_LANGUAGE"); len(v) > 0 {
-		c.Language = lowerAll(v)
-	}
-	if v := envList("METADATA_REGION"); len(v) > 0 {
-		c.Region = lowerAll(v)
 	}
 	if v := strings.TrimSpace(os.Getenv("METADATA_CONCURRENCY")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -233,16 +220,6 @@ func envList(key string) []string {
 	for _, p := range strings.Split(raw, ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func lowerAll(in []string) []string {
-	out := make([]string, 0, len(in))
-	for _, v := range in {
-		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
-			out = append(out, v)
 		}
 	}
 	return out

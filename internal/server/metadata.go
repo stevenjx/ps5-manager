@@ -47,15 +47,13 @@ func (h *ServerHandler) handleMetadataStatus(w http.ResponseWriter, _ *http.Requ
 // ---------- 设置 ----------
 
 type metadataSettingsRequest struct {
-	Enabled         *bool    `json:"enabled"`
-	RAWGAPIKey      *string  `json:"rawg_api_key"`
-	SteamGridDBKey  *string  `json:"sgdb_api_key"`
-	HasheousEnabled *bool    `json:"hasheous_enabled"`
-	TitleDBEnabled  *bool    `json:"titledb_enabled"`
-	BangumiEnabled  *bool    `json:"bangumi_enabled"`
-	Language        []string `json:"language"`
-	Region          []string `json:"region"`
-	Concurrency     *int     `json:"concurrency"`
+	Enabled         *bool   `json:"enabled"`
+	RAWGAPIKey      *string `json:"rawg_api_key"`
+	SteamGridDBKey  *string `json:"sgdb_api_key"`
+	HasheousEnabled *bool   `json:"hasheous_enabled"`
+	TitleDBEnabled  *bool   `json:"titledb_enabled"`
+	BangumiEnabled  *bool   `json:"bangumi_enabled"`
+	Concurrency     *int    `json:"concurrency"`
 }
 
 // handleMetadataSettings 读写元数据刮削配置。
@@ -99,8 +97,6 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 			"rawg_configured":  cfg.HasRAWG(),
 			"sgdb_configured":  cfg.HasSGDB(),
 			"chinese_sources":  []string{"gamelist", "titledb", "bangumi"},
-			"language":         cfg.Language,
-			"region":           cfg.Region,
 			"concurrency":      cfg.Concurrency,
 			"hash_platforms":   []string{"ps3"},
 		})
@@ -132,12 +128,6 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 		if v := strings.TrimSpace(derefString(req.SteamGridDBKey)); v != "" && !isMasked(v) {
 			_ = h.store.SetSetting(meta.SettingSGDBAPIKey, v)
 		}
-		if len(req.Language) > 0 {
-			_ = h.store.SetSetting("meta_language", strings.Join(req.Language, ","))
-		}
-		if len(req.Region) > 0 {
-			_ = h.store.SetSetting("meta_region", strings.Join(req.Region, ","))
-		}
 		if req.Concurrency != nil && *req.Concurrency > 0 {
 			_ = h.store.SetSetting("meta_concurrency", strconv.Itoa(*req.Concurrency))
 		}
@@ -168,16 +158,6 @@ func BuildPipeline(st *store.Store, configDir string) *meta.Pipeline {
 	readBool("meta_titledb_enabled", &cfg.TitleDBEnabled)
 	readBool("meta_bangumi_enabled", &cfg.BangumiEnabled)
 
-	if v, err := st.GetSetting("meta_language"); err == nil && v != "" {
-		if list := splitCSV(v); len(list) > 0 {
-			cfg.Language = list
-		}
-	}
-	if v, err := st.GetSetting("meta_region"); err == nil && v != "" {
-		if list := splitCSV(v); len(list) > 0 {
-			cfg.Region = list
-		}
-	}
 	if v, err := st.GetSetting("meta_concurrency"); err == nil && v != "" {
 		if n, cerr := strconv.Atoi(v); cerr == nil && n > 0 {
 			cfg.Concurrency = n
@@ -389,16 +369,7 @@ func isMasked(v string) bool {
 	return strings.HasPrefix(v, "********")
 }
 
-func splitCSV(s string) []string {
-	var out []string
-	for _, p := range strings.Split(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
+// summaryOrEmpty 返回简介或中文名，供单条刮削结果回显。
 func summaryOrEmpty(res *meta.Result) string {
 	if res == nil {
 		return ""
