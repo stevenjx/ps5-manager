@@ -517,28 +517,21 @@ const indexHTML = `<!DOCTYPE html>
       } catch (e) {}
     }
 
-    function formatETA(secs) {
-      if (!secs || secs <= 0) return '--';
-      const m = Math.floor(secs / 60);
-      const s = Math.floor(secs % 60);
-      return m > 0 ? (m + 'm ' + s + 's') : (s + 's');
-    }
-
     function renderProgressOnly() {
       games.forEach(g => {
         const container = document.getElementById('progress-wrap-' + g.id);
         if (!container) return;
         const p = progressMap[g.id];
         if (p) {
+          const label = p.state === 'pending'
+            ? (p.mode === 'queue' ? '等待主机领取' : '准备安装')
+            : '进度 ' + p.done + '/' + p.total;
           container.classList.remove('hidden');
           container.innerHTML =
             '<div class="progress-bar">' +
-            '  <div class="progress-fill" style="width: ' + p.percent.toFixed(1) + '%"></div>' +
+            '  <div class="progress-fill" style="width: ' + p.percent.toFixed(0) + '%"></div>' +
             '</div>' +
-            '<div class="progress-info">' +
-            '  <span class="pct">' + p.percent.toFixed(1) + '% (' + p.speed_mbps.toFixed(1) + ' MB/s)</span>' +
-            '  <span>剩余: ' + formatETA(p.eta_seconds) + '</span>' +
-            '</div>';
+            '<div class="progress-info"><span class="pct">' + label + '</span></div>';
         } else {
           container.classList.add('hidden');
         }

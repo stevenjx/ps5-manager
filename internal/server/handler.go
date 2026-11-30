@@ -885,10 +885,49 @@ func (*ServerHandler) handleBrowse(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleProgress 返回正在安装的游戏，供卡片进度条轮询。
+//
+// 服务端拿不到传输字节数：下载与安装都在主机侧完成（推送模式只发一个包地址，
+// 排队模式连连接都不存在）。因此进度只能按「已处理项 / 总项」折算，
+// 不编造速度与剩余时间。
 func (*ServerHandler) handleProgress(w http.ResponseWriter, _ *http.Request) {
+	type gameProgress struct {
+		GameID  int64   `json:"game_id"`
+		Percent float64 `json:"percent"`
+		Done    int     `json:"done"`
+		Total   int     `json:"total"`
+		State   string  `json:"state"`
+		Mode    string  `json:"mode"`
+	}
+
+	out := make([]gameProgress, 0, 4)
+	seen := make(map[int64]bool)
+	// List 按开始时间倒序：同一款游戏重复安装时取最新那条。
+	for _, t := range installer.DefaultTasks.List() {
+		if t.State != installer.StatePending && t.State != installer.StateRunning {
+			continue
+		}
+		if seen[t.GameID] {
+			continue
+		}
+		seen[t.GameID] = true
+		percent := 0.0
+		if t.Total > 0 {
+			percent = float64(t.Done+t.Failed) * 100 / float64(t.Total)
+		}
+		out = append(out, gameProgress{
+			GameID:  t.GameID,
+			Percent: percent,
+			Done:    t.Done + t.Failed,
+			Total:   t.Total,
+			State:   string(t.State),
+			Mode:    t.Mode,
+		})
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.Write([]byte(`{"data":[]}`))
+	json.NewEncoder(w).Encode(map[string]any{"data": out})
 }
 
 // handleDownload 直连下载 PKG。
