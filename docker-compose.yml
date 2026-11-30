@@ -53,10 +53,6 @@ services:
       - STEAMGRIDDB_API_KEY=
 
       # ---- 刮削行为（可选）----
-      # 语言优先级（RomM 官方枚举：ar da de el en es fi fr it ja ko nl no pl pt ru sr sv zh）
-      - METADATA_LANGUAGE=zh,en
-      # 地区优先级（cn us eu jp wor 等）
-      - METADATA_REGION=cn,us,eu,jp,wor
       # 并发刮削数
       - METADATA_CONCURRENCY=4
       # 单次外部请求超时
