@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"ps5-manager/internal/discovery"
 	"ps5-manager/internal/installer"
 	"ps5-manager/internal/store"
 )
@@ -514,9 +515,15 @@ func (h *ServerHandler) handleTVInstall(w http.ResponseWriter, r *http.Request) 
 		return "http://" + ip + ":" + itoa(int64(h.cfg.Port)) + "/download/" + itoa(pkgID)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	task := h.installer.Start(ctx, ps5IP, 9090, &game, rest, urlBuilder)
+	// 与 /api/v1/install 走同一条判定：目标地址上有监听器才直接推，
+	// 否则排队等主机上的 NASdrive 来取——破解后的 PS5 本来就不监听端口。
+	// 探测只等 1.5 秒，不能把 TV 端的手柄操作卡住。
+	var task *installer.InstallTask
+	if discovery.ProbeService(ps5IP, 9090, 1500*time.Millisecond) {
+		task = h.installer.Start(r.Context(), ps5IP, 9090, &game, rest, urlBuilder)
+	} else {
+		task = h.installer.Enqueue(ps5IP, &game, rest)
+	}
 
 	// 记住本次成功的地址，下次无需再填
 	_ = h.store.SetSetting("tv_ps5_ip", ps5IP)
@@ -524,6 +531,7 @@ func (h *ServerHandler) handleTVInstall(w http.ResponseWriter, r *http.Request) 
 	writeTVJSON(w, map[string]any{
 		"status":  "started",
 		"task_id": task.ID,
+		"mode":    task.Mode,
 		"total":   task.Total,
 		"queued":  len(target),
 	})

@@ -1010,7 +1010,13 @@ async function install(titleId, pkgType) {
       body: JSON.stringify({ title_id: titleId, package_type: pkgType, ps5_ip: ip }),
     });
     playSound("notify");
-    toast(`已下发 ${res.queued ?? res.total ?? 1} 个安装任务`, "ok");
+    // queue 模式表示目标主机没有监听端口，任务挂在服务端等 NASdrive 来取
+    toast(
+      res.mode === "queue"
+        ? "已排队，请在 PS5 上打开 NASdrive 领取任务"
+        : `已下发 ${res.queued ?? res.total ?? 1} 个安装任务`,
+      "ok"
+    );
     pollTasks();
   } catch (e) {
     playSound("error");
