@@ -19,11 +19,13 @@ import (
 	"ps5-manager/internal/scanner"
 )
 
+// mediaExts 必须与 scanner 支持的后缀保持一致，否则新增 / 删除的文件不会被增量处理。
 var mediaExts = map[string]bool{
-	".pkg": true,
-	".xci": true,
-	".nsp": true,
-	".nsz": true,
+	".pkg":  true,
+	".iso":  true, // PS3 镜像
+	".xci":  true,
+	".nsp":  true,
+	".nsz":  true,
 }
 
 type fileStamp struct {

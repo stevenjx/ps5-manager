@@ -69,3 +69,25 @@ func TestRootsUnchanged_RootListChanged(t *testing.T) {
 		t.Error("根目录数量变了，应判定为已变化")
 	}
 }
+
+// 快照必须覆盖 scanner 支持的全部后缀，否则该格式的新增 / 删除永远抓不到。
+func TestScanTracksAllSupportedExtensions(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a.pkg", "b.iso", "c.xci", "d.nsp", "e.nsz", "ignore.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	w := newTestWatcher(t, root)
+	snap, _ := w.scan()
+
+	for _, name := range []string{"a.pkg", "b.iso", "c.xci", "d.nsp", "e.nsz"} {
+		if _, ok := snap[filepath.Join(root, name)]; !ok {
+			t.Errorf("%s 应被纳入快照", name)
+		}
+	}
+	if _, ok := snap[filepath.Join(root, "ignore.txt")]; ok {
+		t.Error("非游戏文件不该纳入快照")
+	}
+}
