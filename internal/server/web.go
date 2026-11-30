@@ -23,7 +23,7 @@ const indexHTML = `<!DOCTYPE html>
   <meta name="theme-color" content="#07090e">
   <title>Games Manager</title>
   <!-- 自托管样式，完全摆脱 cdn.tailwindcss.com -->
-  <link rel="stylesheet" href="/static/style.css?v=23">
+  <link rel="stylesheet" href="/static/style.css?v=24">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230070d1'/%3E%3Ctext x='50' y='66' text-anchor='middle' font-size='52' font-weight='900' fill='white' font-family='sans-serif'%3EP%3C/text%3E%3C/svg%3E">
 </head>
 <body onclick="closeContextMenu()">
@@ -109,16 +109,17 @@ const indexHTML = `<!DOCTYPE html>
         </div>
       </div>
       <div class="detail-body">
-        <!-- 画廊：大图轮播 + 圆点，点击进入全屏（对齐 PlayStation 官网） -->
+        <!-- 画廊：横向连续预览，一屏露出 2 张多一点，点箭头左右翻 -->
         <div id="detailMediaWrap" class="dg-wrap" style="display:none">
-          <div class="dg-stage" onclick="dgOpen()">
-            <img id="dgMain" class="dg-main" alt="">
-            <button class="dg-nav is-prev" onclick="event.stopPropagation();dgStep(-1)" aria-label="上一张">‹</button>
-            <button class="dg-nav is-next" onclick="event.stopPropagation();dgStep(1)" aria-label="下一张">›</button>
-            <span class="dg-badge" id="dgBadge" hidden>▶ 视频</span>
-            <span class="dg-count" id="dgCount"></span>
+          <div class="dg-viewport">
+            <div class="dg-track" id="dgTrack"></div>
+            <button class="dg-nav is-prev" onclick="dgStep(-1)" aria-label="向左">‹</button>
+            <button class="dg-nav is-next" onclick="dgStep(1)" aria-label="向右">›</button>
           </div>
-          <div class="dg-dots" id="dgDots"></div>
+          <div class="dg-footer">
+            <div class="dg-dots" id="dgDots"></div>
+            <span class="dg-idx" id="dgIdx"></span>
+          </div>
         </div>
 
         <h4 class="detail-section-title">游戏简介</h4>
@@ -1414,10 +1415,12 @@ const indexHTML = `<!DOCTYPE html>
     /* ============== 详情页画廊 ============== */
     let dgItems = [];
     let dgIndex = 0;
+    let dgTrackBound = false;
 
     function renderDetailGallery(gameId, m) {
       const wrap = document.getElementById('detailMediaWrap');
-      if (!wrap) return;
+      const track = document.getElementById('dgTrack');
+      if (!wrap || !track) return;
       const items = [];
       (m && m.art_screenshots ? m.art_screenshots : []).forEach(function (_, i) {
         items.push({ kind: 'image', url: '/api/v1/games/' + gameId + '/art?kind=screenshot&i=' + i });
@@ -1438,53 +1441,113 @@ const indexHTML = `<!DOCTYPE html>
       wrap.style.display = '';
       dgItems = items;
       dgIndex = 0;
+      // 一屏固定露出 2.2 张，所以「2 张以内」必定装得下：让它们平分整行并藏掉箭头。
+      // 不靠测量决定——弹窗刚打开时宽度可能是 0，量出来的结论会自我实现。
+      document.querySelector('.dg-viewport').classList.toggle('is-static', items.length <= 2);
+      track.innerHTML = items.map(function (it, i) {
+        const src = it.kind === 'video' ? it.thumb : it.url;
+        return '<button class="dg-tile" onclick="dgOpenAt(' + i + ')" aria-label="第 ' + (i + 1) + ' 张">' +
+          '<img src="' + esc(src) + '" alt="" loading="lazy" decoding="async">' +
+          (it.kind === 'video' ? '<span class="dg-play">▶</span>' : '') +
+          '</button>';
+      }).join('');
       document.getElementById('dgDots').innerHTML = items.map(function (it, i) {
         return '<button class="dg-dot' + (i === 0 ? ' is-active' : '') + (it.kind === 'video' ? ' is-video' : '') +
           '" onclick="dgSelect(' + i + ')" aria-label="第 ' + (i + 1) + ' 张"></button>';
       }).join('');
-      dgPaint();
+      // 图少的游戏一屏装得下，就让缩略图平分整行，别留一块空白
+      track.style.setProperty('--dg-n', String(items.length));
+      track.scrollLeft = 0;
+      dgSetActive(0);
+      dgSyncNav();
+      // 弹窗刚显示时宽度可能还是 0，下一帧再判断一次有没有溢出
+      setTimeout(dgSyncNav, 0);
+      if (!dgTrackBound) {
+        // 滚到哪就把圆点和序号标到哪，箭头翻页后才不会和指示器打架
+        track.addEventListener('scroll', function () {
+          const step = dgStepSize();
+          if (step) dgSetActive(Math.round(track.scrollLeft / step));
+          dgSyncNav();
+        }, { passive: true });
+        dgTrackBound = true;
+      }
     }
 
+    // 滚到头就把那一侧箭头收起来，避免点了没反应
+    function dgSyncNav() {
+      const track = document.getElementById('dgTrack');
+      const vp = document.querySelector('.dg-viewport');
+      if (!track || !vp) return;
+      const max = track.scrollWidth - track.clientWidth;
+      vp.classList.toggle('at-start', track.scrollLeft <= 4);
+      vp.classList.toggle('at-end', track.scrollLeft >= max - 4);
+    }
+
+    // 一张图从「左边缘」到「下一张左边缘」的距离（图宽 + 间距）。
+    function dgStepSize() {
+      const track = document.getElementById('dgTrack');
+      if (!track || !track.children.length) return 0;
+      const first = track.children[0].getBoundingClientRect();
+      if (track.children.length > 1) {
+        return track.children[1].getBoundingClientRect().left - first.left;
+      }
+      return first.width;
+    }
+
+    function dgSetActive(i) {
+      if (!dgItems.length) return;
+      i = Math.max(0, Math.min(dgItems.length - 1, i));
+      dgIndex = i;
+      const dots = document.getElementById('dgDots');
+      if (dots) {
+        Array.prototype.forEach.call(dots.children, function (d, k) {
+          d.classList.toggle('is-active', k === i);
+        });
+      }
+      const idx = document.getElementById('dgIdx');
+      if (idx) idx.textContent = (i + 1) + ' / ' + dgItems.length;
+    }
+
+    // 只重画全屏灯箱：走廊里的缩略图是静态的，不需要跟着换
     function dgPaint() {
       const it = dgItems[dgIndex];
       if (!it) return;
-      const main = document.getElementById('dgMain');
-      if (main) {
-        main.src = it.kind === 'video' ? it.thumb : it.url;
-        main.classList.toggle('is-video', it.kind === 'video');
-      }
-      const badge = document.getElementById('dgBadge');
-      if (badge) badge.hidden = it.kind !== 'video';
-      const count = document.getElementById('dgCount');
-      if (count) count.textContent = (dgIndex + 1) + ' / ' + dgItems.length;
-      const dots = document.getElementById('dgDots');
-      if (dots) {
-        Array.prototype.forEach.call(dots.children, function (d, i) {
-          d.classList.toggle('is-active', i === dgIndex);
-        });
-      }
-      // 同步全屏灯箱
       const lb = document.getElementById('dgLightbox');
-      if (lb) {
-        const img = lb.querySelector('.dg-lb-img');
-        if (img) {
-          img.src = it.kind === 'video' ? it.thumb : it.url;
-          img.classList.toggle('is-video', it.kind === 'video');
-        }
-        const cap = lb.querySelector('.dg-lb-cap');
-        if (cap) cap.textContent = it.kind === 'video' ? '宣传视频' : (dgIndex + 1) + ' / ' + dgItems.length;
+      if (!lb) return;
+      const img = lb.querySelector('.dg-lb-img');
+      if (img) {
+        img.src = it.kind === 'video' ? it.thumb : it.url;
+        img.classList.toggle('is-video', it.kind === 'video');
       }
+      const cap = lb.querySelector('.dg-lb-cap');
+      if (cap) cap.textContent = it.kind === 'video' ? '宣传视频' : (dgIndex + 1) + ' / ' + dgItems.length;
     }
 
     function dgStep(dir) {
-      if (dgItems.length < 2) return;
-      dgIndex = (dgIndex + dir + dgItems.length) % dgItems.length;
-      dgPaint();
+      // 灯箱开着时箭头用来换图
+      const lb = document.getElementById('dgLightbox');
+      if (lb && lb.classList.contains('is-open')) {
+        if (dgItems.length < 2) return;
+        dgIndex = (dgIndex + dir + dgItems.length) % dgItems.length;
+        dgPaint();
+        return;
+      }
+      const track = document.getElementById('dgTrack');
+      if (!track) return;
+      const step = dgStepSize() || track.clientWidth * 0.8;
+      track.scrollBy({ left: dir * step, behavior: 'smooth' });
     }
 
     function dgSelect(i) {
+      const track = document.getElementById('dgTrack');
+      const step = dgStepSize();
+      if (track && step) track.scrollTo({ left: i * step, behavior: 'smooth' });
+      dgSetActive(i);
+    }
+
+    function dgOpenAt(i) {
       dgIndex = i;
-      dgPaint();
+      dgOpen();
     }
 
     function dgOpen() {

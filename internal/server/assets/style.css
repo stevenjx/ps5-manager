@@ -1044,43 +1044,65 @@ h1, h2, h3, h4, p { margin: 0; }
 
 .dg-wrap { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
 
-/* 主图：16:9 圆角卡片，图片铺满整块（对齐 PlayStation 官网的媒体块：
-   没有描边、四角圆润、图片按 cover 裁切，不留黑边） */
-.dg-stage {
-  position: relative;
-  width: 100%;
+/* 横向走廊：一屏露出 2 张多一点，右边半张暗示「还能往右划」。
+   每张都是 16:9 圆角卡，图片 cover 铺满，和 PlayStation 官网的媒体条一致 */
+.dg-viewport { position: relative; }
+.dg-track {
+  display: flex; gap: 12px;
+  overflow-x: auto; overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+.dg-track::-webkit-scrollbar { display: none; }
+
+.dg-tile {
+  flex: 0 0 auto;
+  width: calc((100% - 24px) / 2.2);
   aspect-ratio: 16 / 9;
+  border: 0; padding: 0; margin: 0;
   border-radius: 14px;
   overflow: hidden;
   background: #0b0e14;
   cursor: zoom-in;
+  scroll-snap-align: start;
+  position: relative;
 }
-.dg-main { width: 100%; height: 100%; object-fit: cover; display: block; }
-.dg-main.is-video { background: #000; }
+.dg-tile img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  transition: transform 0.35s ease, filter 0.2s ease;
+}
+.dg-tile:hover img { transform: scale(1.04); filter: brightness(1.06); }
+.dg-play {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 26px; color: #fff; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.18);
+}
 
 .dg-nav {
   position: absolute; top: 50%; transform: translateY(-50%);
-  width: 44px; height: 44px; display: grid; place-items: center;
+  width: 40px; height: 40px; display: grid; place-items: center; z-index: 2;
   border-radius: 999px; border: 0; cursor: pointer;
   background: rgba(255, 255, 255, 0.92); color: #101014;
-  font-size: 24px; line-height: 1;
+  font-size: 22px; line-height: 1;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-  opacity: 0.9; transition: opacity 0.18s, background 0.18s, transform 0.18s;
+  opacity: 0.92; transition: opacity 0.18s, background 0.18s, transform 0.18s;
 }
-.dg-stage:hover .dg-nav { opacity: 1; }
-.dg-nav:hover { background: #fff; transform: translateY(-50%) scale(1.06); }
-.dg-nav.is-prev { left: 12px; }
-.dg-nav.is-next { right: 12px; }
+.dg-viewport:hover .dg-nav { opacity: 1; }
+.dg-nav:hover { background: #fff; transform: translateY(-50%) scale(1.08); }
+.dg-nav.is-prev { left: -14px; }
+.dg-nav.is-next { right: -14px; }
+/* 一屏装得下就没什么可翻的；这时让 n 张图平分整行，别在右边留一块空白 */
+.dg-viewport.is-static .dg-tile {
+  width: calc((100% - 12px * (var(--dg-n, 2) - 1)) / var(--dg-n, 2));
+}
+.dg-viewport.is-static .dg-nav { display: none; }
+/* 滚到两端时把那一侧箭头收起来，避免点了没反应 */
+.dg-viewport.at-start .dg-nav.is-prev,
+.dg-viewport.at-end .dg-nav.is-next { visibility: hidden; }
 
-.dg-count, .dg-badge {
-  position: absolute; bottom: 10px;
-  padding: 2px 9px; border-radius: 999px;
-  background: rgba(0, 0, 0, 0.6); color: #fff;
-  font-size: 12px; font-variant-numeric: tabular-nums;
-  pointer-events: none;
-}
-.dg-count { right: 10px; }
-.dg-badge { left: 10px; }
+.dg-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dg-idx { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 
 .dg-dots { display: flex; align-items: center; gap: 6px; }
 .dg-dot {
