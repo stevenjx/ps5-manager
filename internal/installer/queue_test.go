@@ -2,6 +2,7 @@ package installer
 
 import (
 	"testing"
+	"time"
 
 	"ps5-manager/internal/store"
 )
@@ -110,5 +111,47 @@ func TestApplyErrorMarksRestFailed(t *testing.T) {
 	// 后面的包不会再装，要标成中止而不是一直挂着 pending。
 	if got.Items[2].State != StateFailed || got.Items[2].Error != "已中止" {
 		t.Fatalf("第 3 项应为「已中止」，实际 %q / %q", got.Items[2].State, got.Items[2].Error)
+	}
+}
+
+// 任务表原本只增不删，长期运行会把每次安装的完整明细留在内存里。
+func TestTaskManagerEvictsOldTasks(t *testing.T) {
+	tm := &TaskManager{tasks: make(map[string]*InstallTask)}
+
+	for i := 0; i < maxRetainedTasks+50; i++ {
+		task := tm.newTask("10.10.10.42", testPackage(int64(i), "PPSA00001"), nil)
+		// 全部标成已结束，才允许被淘汰
+		task.State = StateSuccess
+		tm.put(task)
+	}
+
+	tm.mu.RLock()
+	n := len(tm.tasks)
+	tm.mu.RUnlock()
+	if n != maxRetainedTasks {
+		t.Errorf("任务表应被压到 %d 条，实际 %d", maxRetainedTasks, n)
+	}
+}
+
+// 进行中的任务不能被淘汰，否则主机回报进度时找不到它，界面会永远停在中间。
+func TestTaskManagerKeepsRunningTasks(t *testing.T) {
+	tm := &TaskManager{tasks: make(map[string]*InstallTask)}
+
+	running := tm.newTask("10.10.10.42", testPackage(1, "PPSA00001"), nil)
+	running.StartedAt = running.StartedAt.Add(-24 * time.Hour) // 最老的
+	running.State = StateRunning
+	tm.put(running)
+
+	for i := 0; i < maxRetainedTasks+50; i++ {
+		task := tm.newTask("10.10.10.42", testPackage(int64(i+2), "PPSA00001"), nil)
+		task.State = StateSuccess
+		tm.put(task)
+	}
+
+	tm.mu.RLock()
+	_, ok := tm.tasks[running.ID]
+	tm.mu.RUnlock()
+	if !ok {
+		t.Error("进行中的任务被淘汰了，安装进度会丢失")
 	}
 }

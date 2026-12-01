@@ -64,10 +64,58 @@ func (tm *TaskManager) newID() string {
 	return fmt.Sprintf("t%d-%d", time.Now().UnixNano(), tm.seq)
 }
 
+// maxRetainedTasks 任务表保留上限。
+//
+// 这张表只增不删，长期运行（一个 NAS 上一个进程跑几个月）会把每次安装的
+// 完整任务连同逐条 Items 一起留在内存里，最终吃光 iStoreOS 的几百 MB。
+// 保留最近 200 条足够 TV 端回看进度，更早的已经没有界面入口。
+const maxRetainedTasks = 200
+
 func (tm *TaskManager) put(t *InstallTask) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	tm.tasks[t.ID] = t
+	if len(tm.tasks) > maxRetainedTasks {
+		tm.evictOldestLocked(len(tm.tasks) - maxRetainedTasks)
+	}
+}
+
+// evictOldestLocked 淘汰最早的任务。调用方必须持有写锁。
+//
+// 优先淘汰已结束的（State 不是 running）：正在安装的任务被删掉的话，
+// 主机回报进度时会找不到任务，界面上那条进度就永远停在中间。
+func (tm *TaskManager) evictOldestLocked(n int) {
+	type cand struct {
+		id string
+		at time.Time
+	}
+	all := make([]cand, 0, len(tm.tasks))
+	for id, t := range tm.tasks {
+		all = append(all, cand{id: id, at: t.StartedAt})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].at.Before(all[j].at) })
+
+	removed := 0
+	for _, c := range all {
+		if removed >= n {
+			return
+		}
+		if t, ok := tm.tasks[c.id]; ok && t.State == StateRunning {
+			continue // 跳过进行中的任务
+		}
+		delete(tm.tasks, c.id)
+		removed++
+	}
+	// 全是进行中的极端情况：仍然要腾出空间，只能按时间硬删最早的。
+	for _, c := range all {
+		if removed >= n {
+			return
+		}
+		if _, ok := tm.tasks[c.id]; ok {
+			delete(tm.tasks, c.id)
+			removed++
+		}
+	}
 }
 
 // Get 返回任务快照（深拷贝，避免并发读写）
