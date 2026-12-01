@@ -2,12 +2,12 @@
 
 ![Go](https://img.shields.io/badge/Go-1.22-00ADD8?logo=go&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Platform](https://img.shields.io/badge/Platform-PS5%20%7C%20PS4%20%7C%20PS3%20%7C%20Switch-blue)
+![Platform](https://img.shields.io/badge/Platform-PS5%20%7C%20PS4-blue)
 ![Docker](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)
 
-**Self-hosted library manager for PS5 / PS4 / PS3 / Switch game files.** It scans your NAS, scrapes Chinese metadata without a single API key, and installs straight to a jailbroken PS5.
+**Self-hosted library manager for PS5 / PS4 game files.** It scans your NAS, scrapes Chinese metadata without a single API key, and installs straight to a jailbroken PS5.
 
-**自托管的 PS5 / PS4 / PS3 / Switch 游戏库管理器。** 自动扫描 NAS 上的游戏文件，**不需要任何 API Key 就能刮削中文元数据**，并能直接安装到破解后的 PS5。
+**自托管的 PS5 / PS4 游戏库管理器。** 自动扫描 NAS 上的游戏文件，**不需要任何 API Key 就能刮削中文元数据**，并能直接安装到破解后的 PS5。
 
 ![游戏库 / Library](docs/screenshots/library.png)
 
@@ -15,14 +15,16 @@
 
 ## Features / 功能
 
-- **Four platforms, one library** — PS5 / PS4 / PS3 / Switch, with `.pkg` `.iso` `.nsp` `.xci` `.nsz` recognised automatically and game folders grouped into base / update / DLC.
-  **四个平台一个库** — 自动识别文件格式，按游戏文件夹归组本体、补丁与 DLC，卡片上显示 DLC 数量。
-- **Chinese metadata, no API key** — Bangumi, local `gamelist.xml`, Switch TitleDB and Hasheous are free; RAWG and SteamGridDB are optional extras.
-  **免 Key 中文元数据** — Bangumi、本地 `gamelist.xml`、Switch TitleDB、Hasheous 全部免费；RAWG 与 SteamGridDB 只是可选增强。
+- **PS5 and PS4, one library** — `.pkg` files are recognised automatically and grouped into base / update / DLC, with the DLC count shown on each card.
+  **PS5 与 PS4 共用一个库** — 自动识别 `.pkg`，按游戏归组本体、补丁与 DLC，卡片上显示 DLC 数量。
+- **Chinese metadata, no API key** — Bangumi, the Steam Store and local `gamelist.xml` are all free; RAWG and SteamGridDB are optional extras.
+  **免 Key 中文元数据** — Bangumi、Steam 商店、本地 `gamelist.xml` 全部免费；RAWG 与 SteamGridDB 只是可选增强。
+- **Chinese titles resolved to English** — RAWG only searches Latin titles, so a Chinese-only name is first looked up on Bangumi and the Steam Store to recover its English name, then matched on RAWG.
+  **中文名自动换成英文名** — RAWG 只认拉丁文标题，所以先用 Bangumi 与 Steam 商店把中文名解析成英文名，再交给 RAWG 匹配。
 - **Traditional → Simplified matching** — Hong Kong and Taiwan releases are converted before lookup, so 劍星 matches 剑星.
   **繁简转换** — 港版 / 台版繁体名先转简体再检索，不会因为字形不同而漏配。
-- **Covers and artwork** — official PS Store portrait covers, Switch banners and icons cached separately, plus hero art, logos and screenshots.
-  **封面与素材** — PS Store 官方竖版封面，Switch 封面与图标分开缓存，另有 Hero、Logo 与官方截图。
+- **In-game screenshots** — a horizontal carousel of official screenshots per game, with arrows and keyboard navigation; click any shot for a full-screen view.
+  **游戏内截图** — 详情页是横向连续画廊，支持箭头、圆点与键盘切换，点任意一张进全屏。
 - **Finds your PS5** — a jailbroken console listens on nothing the LAN can reach, so the server records the IP of the traffic it sends instead of port-scanning.
   **认出你的 PS5** — 破解主机不在局域网监听端口，服务端改为记录它主动连过来的来源地址，而不是扫端口。
 - **Install from the browser** — queue a game on the web UI and the console picks it up, or push directly when a DPI-style installer is listening.
@@ -35,11 +37,17 @@
 <table>
 <tr>
 <td width="50%"><img src="docs/screenshots/detail.png" alt="游戏详情 / Game detail"></td>
-<td width="50%"><img src="docs/screenshots/tv.png" alt="TV 模式 / TV mode"></td>
+<td width="50%"><img src="docs/screenshots/metadata.png" alt="元数据设置 / Metadata settings"></td>
 </tr>
 <tr>
 <td align="center"><sub>Game detail · 游戏详情</sub></td>
-<td align="center"><sub>TV mode · 大屏模式</sub></td>
+<td align="center"><sub>Metadata sources · 元数据数据源</sub></td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/tv.png" alt="TV 模式 / TV mode"></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><sub>TV mode · 大屏模式</sub></td>
 </tr>
 </table>
 
@@ -88,15 +96,14 @@ First match wins, per field. Chinese sources come before English ones, so an exi
 | Source | Key | Provides |
 |---|---|---|
 | `gamelist.xml` (local) | 🟢 free | Chinese title, summary, developer, publisher, genre, cover |
-| Bangumi (bgm.tv) | 🟢 free | Chinese title and summary, rating, cover |
-| Switch TitleDB | 🟢 free | Official Switch names, summaries, banner, box art |
-| Hasheous | 🟢 free | Hash → official name (PS3 only) |
+| Bangumi (bgm.tv) | 🟢 free | Chinese title and summary, rating, cover; also the original name used to recover an English title |
+| Steam Store | 🟢 free | Chinese-name search, summary, in-game screenshots, release date, developer/publisher, and the English name for RAWG |
 | RAWG | ⚪ optional | English summary, release date, genres, rating, screenshots |
 | SteamGridDB | ⚪ optional | HD covers, hero art, logos — **images only, no text** |
 
-Only PS3 files are hashed. PS4 / PS5 PKGs and Switch NSP/XCI can be tens of gigabytes, so those match on normalised filenames only.
+Nothing is hashed. PS4 / PS5 PKGs can be tens of gigabytes, so every record matches on normalised filenames and `(rawg-1234)` tags instead — a scrape never reads the file body.
 
-只有 PS3 允许全文件哈希；PS4 / PS5 的 PKG 与 Switch 的 NSP/XCI 体积太大，只按规范化文件名匹配。
+**不做任何哈希。** PS4 / PS5 的 PKG 动辄几十 GB，所有匹配都基于规范化文件名与 `(rawg-1234)` 内联标签，刮削过程从不读取文件内容。
 
 ---
 
@@ -107,12 +114,14 @@ Only PS3 files are hashed. PS4 / PS5 PKGs and Switch NSP/XCI can be tens of giga
 | `PORT` | `8280` | HTTP port |
 | `EXTERNAL_IP` | auto-detected | Address the console downloads from |
 | `PKG_DIR` | `games` | Scan root |
-| `PS5_DIR` `PS4_DIR` `PS3_DIR` `SWITCH_DIR` | empty | Per-platform folders, override the UI setting |
+| `PS5_DIR` `PS4_DIR` | empty | Per-platform folders, override the UI setting |
 | `CONFIG_DIR` | `config` | Database, covers, caches |
 | `WATCH_INTERVAL` | `5s` | Folder watch interval, `0` disables |
 | `DISCOVERY_PORT` | `48620` | UDP discovery, `0` disables |
 | `OVERDRIVE_NAME` | hostname | Name shown in the client's server list |
 | `METADATA_ENABLED` | `true` | Online scraping; local `gamelist.xml` is read either way |
+| `BANGUMI_ENABLED` | `true` | Free Chinese source |
+| `STEAM_ENABLED` | `true` | Free source; Chinese-name search and in-game screenshots |
 | `RAWG_API_KEY` | empty | Optional, [rawg.io/apidocs](https://rawg.io/apidocs) |
 | `STEAMGRIDDB_API_KEY` | empty | Optional, [steamgriddb.com](https://www.steamgriddb.com/profile/preferences/api) |
 
@@ -146,9 +155,9 @@ The TV interface is ported from **Overdrive**, the PS5 store app — layout, foc
 
 TV 大屏界面的布局、焦点行为、音效与视觉语言移植自 PS5 商店应用 **Overdrive**，感谢原作者；反编译重建的源码由 [MyLuxy](https://github.com/MyLuxy/overdrive) 维护。
 
-Metadata comes from Bangumi, RAWG, SteamGridDB, Hasheous and Switch TitleDB. Game names, covers and trademarks belong to their respective owners.
+Metadata comes from Bangumi, the Steam Store, RAWG and SteamGridDB. Game names, covers and trademarks belong to their respective owners.
 
-元数据来自 Bangumi、RAWG、SteamGridDB、Hasheous 与 Switch TitleDB。游戏名称、封面与商标归各自权利人所有。
+元数据来自 Bangumi、Steam 商店、RAWG 与 SteamGridDB。游戏名称、封面与商标归各自权利人所有。
 
 MIT licensed. This project ships no game content and is not affiliated with Sony.
 
