@@ -213,6 +213,10 @@ func steamNameOKExact(kw, name string) bool {
 	if !hasCJK(kw) {
 		return nameMatches(kw, name)
 	}
+	// 港版/台版多用繁体（真・三國無双），而商店名往往是简体
+	//（真・三国无双 起源），所以两边都先转简体再比。
+	kw = ToSimplified(kw)
+	name = ToSimplified(name)
 	if len([]rune(kw)) < 3 {
 		return false
 	}

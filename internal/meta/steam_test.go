@@ -198,3 +198,26 @@ func TestSteamRejectsUnrelatedTopResult(t *testing.T) {
 		t.Errorf("不该解析出英文名，得到 %q", en)
 	}
 }
+
+// 港版/台版用繁体名（真・三國無双），Steam 商店是简体（真・三国无双 起源），
+// 不归一化就永远对不上，这款游戏也就一直拿不到简介与截图。
+func TestSteamMatchesTraditionalAgainstSimplifiedStoreName(t *testing.T) {
+	c := newTestSteam(t,
+		func(term string) []steamSearchItem {
+			if term == "真・三國無双" || term == "真・三國無双 ORIGINS" {
+				return []steamSearchItem{{ID: 2384580, Name: "真・三国无双 起源", Type: "app"}}
+			}
+			return nil
+		},
+		map[string]map[string]any{
+			"2384580|english": {"type": "game", "name": "DYNASTY WARRIORS: ORIGINS"},
+		})
+
+	got, err := c.EnglishName(context.Background(), "真・三國無双 ORIGINS")
+	if err != nil {
+		t.Fatalf("EnglishName 失败: %v", err)
+	}
+	if got != "DYNASTY WARRIORS: ORIGINS" {
+		t.Errorf("应拿到英文名，得到 %q", got)
+	}
+}
