@@ -908,8 +908,13 @@ func normalizeVersion(v string) string {
 
 // normalizeContentVersion 把 param.json 的 contentVersion（"02.000.006"）转成展示版本。
 //
-// 规则：逐段去掉无意义的补零，但保留三段结构。只有当末两段全为 0 时才折成两段，
-// 这样 "01.000.000" → "1.0"、"02.000.006" → "2.0.6"、"01.018.000" → "1.18"。
+// 规则：逐段去掉无意义的补零，但**段数原样保留**，不因为末段是 0 就折叠。
+// "02.000.006" → "2.0.6"、"01.040.020" → "1.40.20"、"05.005.000" → "5.5.0"。
+//
+// 为什么不能折叠：PS5 的 contentVersion 是三段制，末段 0 是原本就有的值而非补位。
+// 早前为了去掉 "1.18.0" 这种冗余把末段 0 折掉，结果 "05.005.000" 显示成 v5.5，
+// 与 PKGviewer / 文件名里的 05.005.000 对不上，而且 "01.000.000" 的初版会被
+// 折叠成 "1.0"，再与文件名解析出的 "1.0.0" 互相打架。
 func normalizeContentVersion(v string) string {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -931,10 +936,6 @@ func normalizeContentVersion(v string) string {
 	}
 	if len(out) == 0 {
 		return ""
-	}
-	// 末段为 0 且有三段以上时折叠，避免 "1.18.0" 这种冗余
-	for len(out) > 2 && out[len(out)-1] == "0" {
-		out = out[:len(out)-1]
 	}
 	return "v" + strings.Join(out, ".")
 }

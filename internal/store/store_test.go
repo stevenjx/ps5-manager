@@ -89,6 +89,47 @@ func TestSchema_DropsLegacyIGDBColumn(t *testing.T) {
 	}
 }
 
+// TestDuplicateContentIDDedupe 同一个包被复制到两个目录时，只应算一件内容。
+//
+// 线上真实遇到过：DLC 先放在 dlc/ 子目录，又在游戏根目录平铺一份，
+// content_id 完全一致却被建成两条记录，界面上出现两个同名 DLC。
+func TestDuplicateContentIDDedupe(t *testing.T) {
+	st, _ := newTestStore(t)
+
+	const cid = "HP0106-PPSA15973_00-DWORIGINSADDDLC1"
+	paths := []string{"/tmp/g/dlc/x.pkg", "/tmp/g/x.pkg"}
+	for _, p := range paths {
+		rec := &Package{
+			TitleID: "PPSA15973", ContentID: cid, Title: "DWORIGINSADDDLC1",
+			Platform: "PS5", Category: "dlc", FilePath: p, FileSize: 665085,
+		}
+		if err := st.SavePackage(rec, nil); err != nil {
+			t.Fatalf("SavePackage(%s) 失败: %v", p, err)
+		}
+	}
+
+	// 两条记录都在库里（file_path 唯一约束允许），但对外只暴露一条。
+	dlcs, err := st.GetDLCsByTitleID("PPSA15973")
+	if err != nil {
+		t.Fatalf("GetDLCsByTitleID 失败: %v", err)
+	}
+	if len(dlcs) != 1 {
+		t.Fatalf("同一 ContentID 应只返回 1 条，得到 %d", len(dlcs))
+	}
+
+	// GetPathByContentID 应指向另一份拷贝，供扫描器跳过。
+	if prev := st.GetPathByContentID(cid, paths[0]); prev != paths[1] {
+		t.Errorf("GetPathByContentID 应返回 %q，得到 %q", paths[1], prev)
+	}
+	if prev := st.GetPathByContentID(cid, ""); prev == "" {
+		t.Error("GetPathByContentID 在 contentID 已存在时应返回非空路径")
+	}
+	// 空 ContentID 不参与去重，否则所有无包内信息的记录会互相顶掉。
+	if prev := st.GetPathByContentID("", "/tmp/g/x.pkg"); prev != "" {
+		t.Errorf("空 ContentID 不应匹配到记录，得到 %q", prev)
+	}
+}
+
 func TestSavePackageAndMetadata(t *testing.T) {
 	st, _ := newTestStore(t)
 

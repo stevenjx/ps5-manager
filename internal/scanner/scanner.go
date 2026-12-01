@@ -237,6 +237,14 @@ func (s *Scanner) handlePKGWithPeers(path string, peers map[string]int64) {
 		VersionFromParam:      parsed.VersionFromParam,
 	}
 
+	// 同一个包被复制到别的目录（典型：DLC 在 dlc/ 里放一份、又在游戏根目录平铺一份）
+	// 时，file_path 不同但 content_id 完全相同。库里已有同一件内容就不再重复收录，
+	// 否则界面上会出现两个一模一样的 DLC，安装时也会重复下发。
+	if prev := s.store.GetPathByContentID(parsed.ContentID, path); prev != "" {
+		log.Printf("[Scanner] 跳过重复内容 %s (%s)，已收录于 %s", displayName, parsed.ContentID, prev)
+		return
+	}
+
 	if err := s.store.SavePackage(rec, parsed.CoverImage); err != nil {
 		log.Printf("[Scanner] 保存入库失败: %s: %v", path, err)
 		return

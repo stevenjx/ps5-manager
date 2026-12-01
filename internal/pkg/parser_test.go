@@ -190,12 +190,17 @@ func TestNormalizeVersion(t *testing.T) {
 }
 
 // TestNormalizeContentVersion 校验 param.json 里 contentVersion 的展示化规则。
+//
+// 段数必须原样保留：末段 0 是 PS5 三段版本号里真实存在的一段，
+// 折叠掉会和 PKGviewer／文件名对不上（曾把 05.005.000 显示成 v5.5）。
 func TestNormalizeContentVersion(t *testing.T) {
 	cases := map[string]string{
 		"02.000.006": "v2.0.6",  // Granblue Fantasy Relink 2.0.6
-		"01.000.000": "v1.0",    // 首发版
-		"01.018.000": "v1.18",   // 007 First Light
+		"01.000.000": "v1.0.0",  // 首发版，三段完整
+		"01.018.000": "v1.18.0", // 007 First Light
 		"01.006.038": "v1.6.38", // AC Black Flag
+		"05.005.000": "v5.5.0",  // God of War Ragnarök
+		"01.040.020": "v1.40.20",
 		"":           "",
 	}
 	for in, want := range cases {

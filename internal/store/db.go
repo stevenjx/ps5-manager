@@ -580,6 +580,28 @@ func (s *Store) GetGames(search string) ([]Package, error) {
 	return list, rows.Err()
 }
 
+// GetPathByContentID 查出与给定 ContentID 相同、且已入库的另一条记录的路径。
+//
+// 用途：同一个包被复制到不同目录（例如 DLC 先放进 dlc/ 又平铺一份）时，
+// file_path 不同但 content_id 完全一致——它们是同一件内容，不该算两条。
+// 返回 "" 表示没有别的记录占用这个 ContentID；查库出错时也返回 ""（宁可重复也不误删）。
+func (s *Store) GetPathByContentID(contentID, excludePath string) string {
+	if strings.TrimSpace(contentID) == "" {
+		return ""
+	}
+	var path string
+	err := s.db.QueryRow(
+		`SELECT file_path FROM packages WHERE content_id = ? AND file_path <> ? ORDER BY id ASC LIMIT 1`,
+		contentID, excludePath,
+	).Scan(&path)
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// GetDLCsByTitleID 返回某个 TitleID 下的全部 DLC，供安装流程使用。
+// 同一 ContentID 只保留一条：库里可能残留同包的多份拷贝记录。
 func (s *Store) GetDLCsByTitleID(titleID string) ([]Package, error) {
 	query := `
 	SELECT id, title_id, content_id, title, coalesce(display_name,''), is_ps5,
@@ -596,6 +618,7 @@ func (s *Store) GetDLCsByTitleID(titleID string) ([]Package, error) {
 	defer rows.Close()
 
 	var list []Package
+	seenContentID := make(map[string]bool)
 	for rows.Next() {
 		var p Package
 		var isPS5, hasCover int
@@ -609,6 +632,12 @@ func (s *Store) GetDLCsByTitleID(titleID string) ([]Package, error) {
 		}
 		p.IsPS5 = (isPS5 == 1)
 		p.HasCover = (hasCover == 1)
+		if p.ContentID != "" {
+			if seenContentID[p.ContentID] {
+				continue
+			}
+			seenContentID[p.ContentID] = true
+		}
 		list = append(list, p)
 	}
 	return list, rows.Err()
