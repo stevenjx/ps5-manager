@@ -38,6 +38,10 @@ type Package struct {
 	// 无需重复读取大包。
 	VersionFromParam bool `json:"-"`
 
+	// ParamEpoch 表示这条记录是被哪一版解析逻辑读出来的（scanner.parserEpoch）。
+	// 解析逻辑升级后会比当前值小，扫描器据此重读一次包内 param.json。
+	ParamEpoch int `json:"-"`
+
 	// Meta 刮削到的元数据（仅列表/详情接口按需填充，见 store.Meta）
 	Meta *Meta `json:"meta,omitempty"`
 }
@@ -154,6 +158,19 @@ func (s *Store) initSchema() error {
 	checkVfpSQL := `SELECT COUNT(1) FROM pragma_table_info('packages') WHERE name='version_from_param'`
 	if err := s.db.QueryRow(checkVfpSQL).Scan(&vfpExists); err == nil && vfpExists == 0 {
 		if _, err := s.db.Exec(`ALTER TABLE packages ADD COLUMN version_from_param INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+
+	// param_epoch：这条记录的版本号是被哪一版解析逻辑读出来的。
+	//
+	// version_from_param 只说明「读过」，说不出「用哪版逻辑读的」。解析逻辑修了
+	// 之后（例如版本号三段式），文件大小没变过的记录会永远停在旧值上。
+	// 记下 epoch 就可以让扫描器主动重读一次。
+	var peExists int
+	checkPeSQL := `SELECT COUNT(1) FROM pragma_table_info('packages') WHERE name='param_epoch'`
+	if err := s.db.QueryRow(checkPeSQL).Scan(&peExists); err == nil && peExists == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE packages ADD COLUMN param_epoch INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return err
 		}
 	}
@@ -364,15 +381,18 @@ func (s *Store) migrateContentIDUnique() error {
 			category TEXT DEFAULT 'game',
 			category_authoritative INTEGER NOT NULL DEFAULT 0,
 			version_from_param INTEGER NOT NULL DEFAULT 0,
+			param_epoch INTEGER NOT NULL DEFAULT 0,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`INSERT INTO packages_migrated
 			(id, title_id, content_id, title, display_name, is_ps5, platform, version, region,
-			 file_path, file_size, has_cover, category, category_authoritative, updated_at)
+			 file_path, file_size, has_cover, category, category_authoritative,
+			 version_from_param, param_epoch, updated_at)
 		 SELECT id, title_id, content_id, title, COALESCE(display_name,''), is_ps5,
 		        COALESCE(platform,''), COALESCE(version,''), COALESCE(region,''),
 		        file_path, file_size, has_cover, COALESCE(category,'game'),
-		        COALESCE(category_authoritative,0), updated_at
+		        COALESCE(category_authoritative,0), COALESCE(version_from_param,0),
+		        COALESCE(param_epoch,0), updated_at
 		 FROM packages`,
 		`DROP TABLE packages`,
 		`ALTER TABLE packages_migrated RENAME TO packages`,
@@ -499,19 +519,20 @@ func (s *Store) SavePackage(p *Package, coverData []byte) error {
 	query := `
 	INSERT INTO packages (
 		title_id, content_id, title, display_name, is_ps5, platform, version, region,
-		file_path, file_size, has_cover, category, category_authoritative, version_from_param, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		file_path, file_size, has_cover, category, category_authoritative, version_from_param,
+		param_epoch, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 	ON CONFLICT(file_path) DO UPDATE SET
 		title_id = CASE
-			WHEN ?15 = 1 THEN excluded.title_id
+			WHEN ?16 = 1 THEN excluded.title_id
 			WHEN excluded.title_id <> '' THEN excluded.title_id
 			ELSE packages.title_id END,
 		content_id = CASE
-			WHEN ?15 = 1 THEN excluded.content_id
+			WHEN ?16 = 1 THEN excluded.content_id
 			WHEN excluded.content_id <> '' THEN excluded.content_id
 			ELSE packages.content_id END,
 		title = CASE
-			WHEN ?15 = 1 THEN excluded.title
+			WHEN ?16 = 1 THEN excluded.title
 			WHEN excluded.title <> '' AND packages.title = '' THEN excluded.title
 			ELSE packages.title END,
 		display_name = CASE
@@ -535,6 +556,12 @@ func (s *Store) SavePackage(p *Package, coverData []byte) error {
 		has_cover = CASE WHEN excluded.has_cover = 1 THEN 1 ELSE packages.has_cover END,
 		category = excluded.category,
 		category_authoritative = excluded.category_authoritative,
+		-- epoch 与 version 同进退：只有这次真的读到 param.json 才把它刷新成当前值，
+		-- 否则保留旧值，别把「旧逻辑读过」谎报成「新逻辑读过」。
+		param_epoch = CASE
+			WHEN excluded.version_from_param = 1 THEN excluded.param_epoch
+			WHEN packages.file_size = excluded.file_size THEN packages.param_epoch
+			ELSE 0 END,
 		updated_at = CURRENT_TIMESTAMP;
 	`
 
@@ -553,7 +580,8 @@ func (s *Store) SavePackage(p *Package, coverData []byte) error {
 
 	_, err := s.db.Exec(query,
 		p.TitleID, p.ContentID, p.Title, p.DisplayName, isPS5Int, p.Platform, p.Version, p.Region,
-		p.FilePath, p.FileSize, hasCover, p.Category, authInt, vfpInt, trusted,
+		p.FilePath, p.FileSize, hasCover, p.Category, authInt, vfpInt,
+		p.ParamEpoch, trusted,
 	)
 	return err
 }
@@ -783,10 +811,17 @@ func (s *Store) UpdateMeta(id int64, category, displayName string) error {
 	return err
 }
 
-// ParamVersionIndex 返回「已从 PKG 内读到版本号」的文件路径集合，
-// 供扫描器跳过重复的大包读取。key 为 file_path，值为记录的 file_size。
-func (s *Store) ParamVersionIndex() (map[string]int64, error) {
-	rows, err := s.db.Query(`SELECT file_path, coalesce(file_size,0) FROM packages WHERE version_from_param = 1`)
+// ParamVersionIndex 返回「已从 PKG 内读到版本号」的记录，供扫描器跳过重复读取。
+// key 为 file_path，值为记录的 file_size。
+//
+// minEpoch 用来表达「读它的那次解析逻辑是否已经过时」：低于该 epoch 的记录
+// 不放进索引，扫描器因此会重读一次包内 param.json。参数解析逻辑升级时
+// （比如版本号从两段改成三段），调用方把 epoch 提高即可让旧记录自动刷新，
+// 否则文件大小没变过的记录会永远停在旧值上。
+func (s *Store) ParamVersionIndex(minEpoch int) (map[string]int64, error) {
+	rows, err := s.db.Query(
+		`SELECT file_path, coalesce(file_size,0) FROM packages
+		 WHERE version_from_param = 1 AND coalesce(param_epoch,0) >= ?`, minEpoch)
 	if err != nil {
 		return nil, err
 	}

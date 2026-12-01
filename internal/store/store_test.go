@@ -517,3 +517,40 @@ func TestMeta_Helpers(t *testing.T) {
 		t.Error("IsEmpty 按内容判定：只有时间戳、无任何内容时仍应视为空")
 	}
 }
+
+// 解析逻辑升级（epoch 提高）后，旧 epoch 的记录必须不进索引，
+// 否则文件大小没变过的记录会永远停在旧值上——线上就出现过版本号
+// 修好了却因为「早就在库里且大小没变」而一直不刷新的情况。
+func TestParamVersionIndexRespectsEpoch(t *testing.T) {
+	st, _ := newTestStore(t)
+
+	old := &Package{
+		TitleID: "PPSA00001", ContentID: "HP0000-PPSA00001_00-OLD",
+		Title: "Old", Platform: "PS5", Category: "game",
+		FilePath: "/tmp/g/old.pkg", FileSize: 100,
+		Version: "v1.0", VersionFromParam: true, ParamEpoch: 1,
+	}
+	if err := st.SavePackage(old, nil); err != nil {
+		t.Fatal(err)
+	}
+	cur := &Package{
+		TitleID: "PPSA00002", ContentID: "HP0000-PPSA00002_00-CUR",
+		Title: "Cur", Platform: "PS5", Category: "game",
+		FilePath: "/tmp/g/cur.pkg", FileSize: 200,
+		Version: "v2.0.6", VersionFromParam: true, ParamEpoch: 2,
+	}
+	if err := st.SavePackage(cur, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	idx, err := st.ParamVersionIndex(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := idx["/tmp/g/old.pkg"]; ok {
+		t.Error("epoch 1 的旧记录不该出现在 epoch>=2 的索引里（否则永远不会重读）")
+	}
+	if _, ok := idx["/tmp/g/cur.pkg"]; !ok {
+		t.Error("epoch 2 的记录应在索引里，避免每轮都重读")
+	}
+}

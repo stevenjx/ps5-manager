@@ -250,6 +250,10 @@ func (s *Scanner) handlePKGWithPeers(path string, peers map[string]int64) {
 		CategoryAuthoritative: parsed.CategoryFromParam,
 		VersionFromParam:      parsed.VersionFromParam,
 	}
+	// 只有真的读到了包内 param.json 才记 epoch，否则下次仍然要重读。
+	if parsed.VersionFromParam {
+		rec.ParamEpoch = parserEpoch
+	}
 
 	// 同一个包被复制到别的目录（典型：DLC 在 dlc/ 里放一份、又在游戏根目录平铺一份）
 	// 时，file_path 不同但 content_id 完全相同。库里已有同一件内容就不再重复收录，
@@ -268,13 +272,17 @@ func (s *Scanner) handlePKGWithPeers(path string, peers map[string]int64) {
 
 // shouldReadParam 判断是否值得为这个文件打开 PKG 读 param.json。
 //
-// 只有两种情况要读：库里没有这条记录（新包），或文件大小与记录不同（换包了）。
+// 需要读的情况：
+//  1. 库里没有这条记录（新包）；
+//  2. 文件大小与记录不同（换包了）；
+//  3. 记录是旧版解析逻辑读出来的（parserEpoch 已升级）。
+//
 // 其余情况沿数据库里已经读到的结果，避免每次启动都去寻道。
 func (s *Scanner) shouldReadParam(path string, size int64) bool {
 	s.knownMu.Lock()
 	defer s.knownMu.Unlock()
 	if s.knownParam == nil {
-		idx, err := s.store.ParamVersionIndex()
+		idx, err := s.store.ParamVersionIndex(parserEpoch)
 		if err != nil {
 			// 读不到索引时保守处理：不读包，靠文件名解析
 			log.Printf("[Scanner] 读取版本索引失败，本轮跳过包内解析: %v", err)
@@ -287,11 +295,27 @@ func (s *Scanner) shouldReadParam(path string, size int64) bool {
 	if s.knownErr {
 		return false
 	}
-	if prev, ok := s.knownParam[path]; ok && prev == size {
-		return false
+	// 索引里只收「已用当前 epoch 读过」的记录，查不到就说明需要读。
+	prev, ok := s.knownParam[path]
+	if !ok {
+		return true
 	}
-	return true
+	return prev != size
 }
+
+// parserEpoch 解析逻辑的版本号。
+//
+// shouldReadParam 的「文件大小没变就不重读」是有代价的：一旦解析逻辑本身修了
+// （比如版本号从两段改成三段、新增了 DLC 判定），库里那些早就读过的记录会
+// 永远停留在旧值上——文件没动过，就再也不会被重读。
+//
+// 所以把「读过 param.json」的语义扩展成「用 epoch 这一版的逻辑读过」：
+// 升级 epoch 会让所有记录在下一轮扫描时重读一次，代价是一次性的大包寻道。
+//
+// 什么时候必须 +1：改变了会影响落库结果的解析行为。
+//
+//	epoch 1 → 2：版本号三段式（05.005.000 不再被折成 5.5）
+const parserEpoch = 2
 
 // PruneMissing 删除「文件已不存在」的记录。
 //
