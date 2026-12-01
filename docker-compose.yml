@@ -1,10 +1,10 @@
 version: '3.8'
 
 services:
-  console-manager:
+  ps5-manager:
     build: .
-    image: console-manager:latest
-    container_name: console-manager
+    image: ghcr.io/stevenjx/ps5-manager:latest
+    container_name: ps5-manager
     restart: unless-stopped
     # 必须使用 host 网络：
     # 1. 确保局域网 12800 端口设备发现 (Discovery) 正常透传

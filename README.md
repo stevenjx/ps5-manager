@@ -64,20 +64,44 @@ services:
   ps5-manager:
     image: ghcr.io/stevenjx/ps5-manager:latest
     container_name: ps5-manager
+    restart: unless-stopped
     network_mode: host
     environment:
       PORT: 8280
       EXTERNAL_IP: 192.168.1.10      # 本机局域网 IP，PS5 用它下载 / the address the console downloads from
       OVERDRIVE_NAME: NAS
+      CONFIG_DIR: /config
+      PKG_DIR: /mnt
+      WATCH_INTERVAL: 5s
     volumes:
       - ./config:/config             # 数据库与封面 / database and covers
-      - /mnt/nas:/mnt:ro             # 游戏目录 / game files
+      - /mnt:/mnt                    # 游戏目录 / game files（把 NAS 共享挂到这里，界面上才能选到）
 ```
 
 ```bash
-docker compose up -d
+mkdir -p config && docker compose up -d
 # 打开 http://<host-ip>:8280  ·  open http://<host-ip>:8280
 ```
+
+### Where things are stored / 数据存放位置
+
+Everything persistent lives under `CONFIG_DIR` (`/config` in the container, `./config` on the host). Back up that one folder and you have everything.
+
+所有需要持久化的数据都在 `CONFIG_DIR`（容器内 `/config`，宿主机 `./config`）下，只备份这一个目录就够。
+
+| 内容 | 位置 | 说明 |
+|---|---|---|
+| 游戏简介、中文名、开发商、评分、发售日 | `config/data.db` → `packages` 表 | SQLite，正文列 `summary` / `name_cn` / `developer` … |
+| 截图、Hero、Logo 的**地址** | 同上，列 `art_screenshots` / `art_hero` / `art_logo`（JSON 数组） | 只存 URL，不落原图 |
+| 元数据来源 | 同上，列 `meta_source` / `meta_sources` | 例如 `bangumi,steam` |
+| 你手动选的封面 | `config/covers/{TitleID}.jpg` | 也接受 `.png` / `.webp`，或文件名用数字 `id` |
+| 刮削素材的本地缓存 | `config/covers/art/{sha1前20位}.img` | 远端截图/背景图按 URL 哈希缓存一次，按需下载 |
+| Overdrive 离线介绍 | `config/overdrive_games/{TitleID}.json` | 随镜像分发，首次启动自动索引，零网络 |
+| 刮削请求缓存 | `config/meta-cache/` | 可随时删除，只影响下一次刮削要重新联网 |
+
+Cover lookup order: your uploaded file in `config/covers/` first, then the cached remote art, then the remote URL from `art_*`. Delete `config/covers/art/` safely at any time — it is pure cache.
+
+封面查找顺序：`config/covers/` 里的本地文件 → `covers/art/` 缓存 → `art_*` 里的远端地址。`covers/art/` 是纯缓存，删掉不影响数据，只会让图片重新下载一次。
 
 Building from source needs Go 1.22+ and a C compiler (CGO, for SQLite):
 
