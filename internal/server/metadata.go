@@ -5,12 +5,14 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"ps5-manager/internal/meta"
@@ -299,6 +301,12 @@ func (h *ServerHandler) handleGameArt(w http.ResponseWriter, r *http.Request, ga
 //
 // 成功返回 true；失败（空地址 / 没有刮削流水线 / 下载失败）返回 false，
 // 由调用方决定是 404 还是换下一个候选地址。
+//
+// 提速要点：
+//   - 同一个 URL 的并发请求合并成一次下载（singleflight）。TV 端一屏十几张图、
+//     桌面端画廊连点时，旧实现会对同一张图发起多次 CDN 请求。
+//   - 下载完立刻写盘，后续请求走 http.ServeFile 的 sendfile / 条件请求。
+//   - 失败也记一条短 TTL 内存标记，避免坏图每次都重试（一次 30s 超时很伤首屏）。
 func (h *ServerHandler) serveRemoteArt(w http.ResponseWriter, r *http.Request, rawURL string) bool {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -318,25 +326,126 @@ func (h *ServerHandler) serveRemoteArt(w http.ResponseWriter, r *http.Request, r
 		return true
 	}
 
-	if h.meta == nil {
+	if h.artFailed(rawURL) {
 		return false
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-
-	data, ferr := meta.FetchImage(ctx, h.meta.Config(), rawURL)
-	if ferr != nil || len(data) == 0 {
-		return false
-	}
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err == nil {
-		if werr := os.WriteFile(cachePath, data, 0o644); werr != nil {
-			log.Printf("[Meta] 素材缓存写入失败: %v", werr)
+	// 合并并发请求：同一个 URL 只下载一次，其余等待结果
+	data, err := h.artGroup.Do(rawURL, func() ([]byte, error) {
+		// 二次检查：等锁期间可能已被别的请求写完
+		if fi, statErr := os.Stat(cachePath); statErr == nil && fi.Size() > 0 {
+			return os.ReadFile(cachePath)
 		}
+		if h.meta == nil {
+			return nil, errNoPipeline
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		buf, ferr := meta.FetchImage(ctx, h.meta.Config(), rawURL)
+		if ferr != nil || len(buf) == 0 {
+			return nil, errArtFetch
+		}
+		// 原子写入：先写临时文件再 rename，避免并发读到半个文件
+		if mkErr := os.MkdirAll(filepath.Dir(cachePath), 0o755); mkErr == nil {
+			tmp := cachePath + ".tmp"
+			if wErr := os.WriteFile(tmp, buf, 0o644); wErr == nil {
+				_ = os.Rename(tmp, cachePath)
+			}
+		}
+		return buf, nil
+	})
+	if err != nil {
+		h.markArtFailed(rawURL)
+		return false
 	}
+
 	writeImage(w, data, http.DetectContentType(data))
 	return true
 }
+
+// singleFlight 是一个最小实现的请求合并器。
+//
+// 为什么不用 golang.org/x/sync/singleflight：本项目的依赖只有 go-sqlite3，
+// 为了一个 40 行的功能引入新依赖不值得。行为一致：同 key 的并发调用只执行一次 fn，
+// 其余调用等待同一个结果。
+type singleFlight struct {
+	mu sync.Mutex
+	m  map[string]*sfCall
+}
+
+type sfCall struct {
+	done chan struct{}
+	val  []byte
+	err  error
+}
+
+func (g *singleFlight) Do(key string, fn func() ([]byte, error)) ([]byte, error) {
+	g.mu.Lock()
+	if g.m == nil {
+		g.m = make(map[string]*sfCall)
+	}
+	if c, ok := g.m[key]; ok {
+		g.mu.Unlock()
+		<-c.done
+		return c.val, c.err
+	}
+	c := &sfCall{done: make(chan struct{})}
+	g.m[key] = c
+	g.mu.Unlock()
+
+	func() {
+		defer close(c.done)
+		defer func() {
+			// 回收：删除后新请求会重新发起（失败结果另有短 TTL 记忆兜底）
+			g.mu.Lock()
+			delete(g.m, key)
+			g.mu.Unlock()
+		}()
+		c.val, c.err = fn()
+	}()
+	return c.val, c.err
+}
+
+// artFailed 判断某个素材 URL 是否刚失败过（短期避让，别反复等超时）
+func (h *ServerHandler) artFailed(rawURL string) bool {
+	h.artFailMu.Lock()
+	defer h.artFailMu.Unlock()
+	until, ok := h.artFailAt[rawURL]
+	if !ok {
+		return false
+	}
+	if time.Now().After(until) {
+		delete(h.artFailAt, rawURL)
+		return false
+	}
+	return true
+}
+
+func (h *ServerHandler) markArtFailed(rawURL string) {
+	h.artFailMu.Lock()
+	defer h.artFailMu.Unlock()
+	if h.artFailAt == nil {
+		h.artFailAt = make(map[string]time.Time)
+	}
+	h.artFailAt[rawURL] = time.Now().Add(artFailTTL)
+	// 简单上限，避免长时间运行后无限增长
+	if len(h.artFailAt) > 4096 {
+		now := time.Now()
+		for k, v := range h.artFailAt {
+			if now.After(v) {
+				delete(h.artFailAt, k)
+			}
+		}
+	}
+}
+
+// 素材失败短期记忆：避免坏图每次刷新都重试一次完整超时。
+const artFailTTL = 5 * time.Minute
+
+var (
+	errNoPipeline = errors.New("no metadata pipeline")
+	errArtFetch   = errors.New("art fetch failed")
+)
 
 // ---------- 小工具 ----------
 

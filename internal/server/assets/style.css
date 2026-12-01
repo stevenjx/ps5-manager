@@ -622,6 +622,9 @@ h1, h2, h3, h4, p { margin: 0; }
 
 .modal-body {
   flex: 1;
+  /* flex item 默认 min-height:auto，内容高于容器时会把父级撑破，
+     导致底部按钮被顶出弹窗可见区。必须显式允许收缩。 */
+  min-height: 0;
   overflow-y: auto;
   margin-top: 12px;
   padding-right: 4px;
@@ -1159,6 +1162,75 @@ h1, h2, h3, h4, p { margin: 0; }
 }
 .field-hint a { color: var(--text-blue); text-decoration: none; }
 .field-hint a:hover { text-decoration: underline; }
+
+/* ---------- 设置 · 常规页表单 ----------
+   标签在上、控件在下的两列布局。不要复用 .modal-input-row：
+   那里是 input 独占一行 flex:1 的横排结构，套 select 会把标签挤掉。 */
+.gen-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.gen-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.gen-field > span {
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gen-field input,
+.gen-field select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--bg-input-dim);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  transition: border-color 0.2s ease;
+}
+.gen-field select {
+  font-family: inherit;
+  cursor: pointer;
+  appearance: none;
+  /* 自绘下拉箭头：原生箭头在暗色主题下几乎不可见 */
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%),
+                    linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 28px;
+}
+.gen-field select option { background: var(--bg-panel); color: var(--text); }
+.gen-field input:focus,
+.gen-field select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+/* 让「立即清理」这类按钮与同排输入框等高 */
+.gen-field > .btn {
+  width: 100%;
+  height: 35px;
+  padding: 0 12px;
+}
+@media (max-width: 640px) {
+  .gen-grid { grid-template-columns: 1fr; }
+}
+
+/* 常规页的操作栏吸底：内容较长时按到底部仍能看到「保存设置」，
+   不必滚动到底才能提交。 */
+#tab-general .modal-actions {
+  position: sticky;
+  bottom: -24px;
+  margin-bottom: -24px;
+  padding-bottom: 24px;
+  background: linear-gradient(to bottom, transparent, #121724 24%);
+}
 
 /* ---------- 头部：TV 大屏模式入口 ---------- */
 .btn-tv {

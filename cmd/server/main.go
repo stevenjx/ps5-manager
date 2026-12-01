@@ -125,6 +125,9 @@ func main() {
 	}, *watchInterval)
 	go wt.Run(ctx)
 
+	// 3.6 素材缓存定时清理（保留天数来自「常规」设置，0 表示不启用）
+	go handler.RunArtCacheAutoCleanup(ctx)
+
 	// 4. 配置 HTTP 服务与路由
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)

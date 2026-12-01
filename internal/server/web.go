@@ -23,7 +23,7 @@ const indexHTML = `<!DOCTYPE html>
   <meta name="theme-color" content="#07090e">
   <title>Games Manager</title>
   <!-- 自托管样式，完全摆脱 cdn.tailwindcss.com -->
-  <link rel="stylesheet" href="/static/style.css?v=25">
+  <link rel="stylesheet" href="/static/style.css?v=28">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230070d1'/%3E%3Ctext x='50' y='66' text-anchor='middle' font-size='52' font-weight='900' fill='white' font-family='sans-serif'%3EP%3C/text%3E%3C/svg%3E">
 </head>
 <body onclick="closeContextMenu()">
@@ -201,6 +201,7 @@ const indexHTML = `<!DOCTYPE html>
           <button class="settings-tab is-active" data-tab="storage" onclick="switchSettingsTab('storage')">存储目录</button>
           <button class="settings-tab" data-tab="nas" onclick="switchSettingsTab('nas')">NAS 设备</button>
           <button class="settings-tab" data-tab="meta" onclick="switchSettingsTab('meta')">元数据刮削</button>
+          <button class="settings-tab" data-tab="general" onclick="switchSettingsTab('general')">常规</button>
         </div>
         <button onclick="closeSettingsModal()" class="modal-close">✕</button>
       </div>
@@ -295,6 +296,74 @@ const indexHTML = `<!DOCTYPE html>
           <div class="modal-actions">
             <span id="metaSaveHint" class="meta-save-hint"></span>
             <button onclick="saveMetaSettings()" class="btn btn-primary">保存设置</button>
+          </div>
+        </div>
+
+        <!-- 常规 -->
+        <div id="tab-general" class="settings-panel hidden">
+          <div class="modal-section">
+            <label class="modal-label">显示</label>
+            <div class="gen-grid">
+              <div class="gen-field">
+                <span>每行卡片数</span>
+                <input id="genGridSize" type="number" min="3" max="8" step="1" value="6">
+              </div>
+              <div class="gen-field">
+                <span>默认排序</span>
+                <select id="genSortOrder">
+                  <option value="updated_desc">最近更新</option>
+                  <option value="title_asc">名称 A→Z</option>
+                  <option value="size_desc">体积从大到小</option>
+                  <option value="version_desc">版本号从高到低</option>
+                </select>
+              </div>
+            </div>
+            <label class="meta-check"><input type="checkbox" id="genShowVersion"> 卡片上显示版本号</label>
+            <label class="meta-check"><input type="checkbox" id="genShowRegion"> 卡片上显示地区角标</label>
+          </div>
+
+          <div class="modal-section">
+            <label class="modal-label">扫描</label>
+            <div class="gen-grid">
+              <div class="gen-field">
+                <span>目录监测间隔（0 关闭，最小 1s）</span>
+                <input id="genWatchInterval" type="text" placeholder="5s">
+              </div>
+              <div class="gen-field">
+                <span>刮削并发数</span>
+                <input id="genMetaConcurrency" type="number" min="1" max="8" step="1" value="4">
+              </div>
+            </div>
+            <label class="meta-check"><input type="checkbox" id="genAutoScrape"> 扫描到新游戏后自动刮削元数据</label>
+            <p class="field-hint" id="genWatchEnvHint"></p>
+          </div>
+
+          <div class="modal-section">
+            <label class="modal-label">素材缓存</label>
+            <div class="gen-grid">
+              <div class="gen-field">
+                <span>保留天数（0 表示永久保留）</span>
+                <input id="genArtCacheDays" type="number" min="0" max="3650" step="1" value="0">
+              </div>
+              <div class="gen-field">
+                <span>&nbsp;</span>
+                <button onclick="cleanArtCache()" class="btn btn-ghost">立即清理</button>
+              </div>
+            </div>
+            <p class="field-hint" id="genArtUsage">正在统计…</p>
+          </div>
+
+          <div class="modal-section">
+            <label class="modal-label">运行环境<span class="opt">只读</span></label>
+            <div class="meta-status" id="genEnvBox">正在读取…</div>
+            <p class="field-hint">
+              EXTERNAL_IP 必须与 PS5 能访问到的地址一致。要通过环境变量或 compose 修改，界面上不提供编辑。
+            </p>
+          </div>
+
+          <div class="modal-actions">
+            <span id="genSaveHint" class="meta-save-hint"></span>
+            <button onclick="saveGeneralSettings()" class="btn btn-primary">保存设置</button>
           </div>
         </div>
       </div>
@@ -777,13 +846,14 @@ const indexHTML = `<!DOCTYPE html>
       document.querySelectorAll('.settings-tab').forEach(b => {
         b.classList.toggle('is-active', b.dataset.tab === tab);
       });
-      ['storage', 'nas', 'meta'].forEach(name => {
+      ['storage', 'nas', 'meta', 'general'].forEach(name => {
         const panel = document.getElementById('tab-' + name);
         if (panel) panel.classList.toggle('hidden', name !== tab);
       });
       if (tab === 'storage') loadStorageSettings();
       if (tab === 'nas') loadNAS();
       if (tab === 'meta') { loadMetaSettings(); pollMetaStatus(); }
+      if (tab === 'general') loadGeneralSettings();
     }
 
     async function loadStorageSettings() {
@@ -846,6 +916,96 @@ const indexHTML = `<!DOCTYPE html>
         setTimeout(loadGames, 1000);
       } else {
         alert('保存设置失败');
+      }
+    }
+
+    /* ============== 常规设置 ============== */
+    function fmtBytes(n) {
+      if (!n) return '0 B';
+      const u = ['B', 'KB', 'MB', 'GB'];
+      let i = 0, v = n;
+      while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+      return v.toFixed(i === 0 ? 0 : 1) + ' ' + u[i];
+    }
+
+    async function loadGeneralSettings() {
+      try {
+        const r = await fetch('/api/v1/settings/general');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const j = await r.json();
+        document.getElementById('genGridSize').value = j.grid_size;
+        document.getElementById('genSortOrder').value = j.sort_order;
+        document.getElementById('genShowVersion').checked = !!j.show_version;
+        document.getElementById('genShowRegion').checked = !!j.show_region;
+        document.getElementById('genWatchInterval').value = j.watch_interval;
+        document.getElementById('genMetaConcurrency').value = j.meta_concurrency;
+        document.getElementById('genArtCacheDays').value = j.art_cache_days;
+        document.getElementById('genAutoScrape').checked = !!j.auto_scrape_new;
+
+        const env = j.env || {};
+        document.getElementById('genArtUsage').textContent =
+          '已缓存 ' + (env.art_files || 0) + ' 个素材，占用 ' + fmtBytes(env.art_size) +
+          '；封面 ' + (env.cover_files || 0) + ' 个，占用 ' + fmtBytes(env.cover_size) + '。';
+        document.getElementById('genWatchEnvHint').textContent = env.watch_interval_env
+          ? '当前由环境变量 WATCH_INTERVAL=' + env.watch_interval_env + ' 控制，此处的值不生效。'
+          : '';
+        document.getElementById('genEnvBox').innerHTML =
+          '<div>外部地址：<b>' + esc(env.external_ip || '未设置') + '</b></div>' +
+          '<div>监听端口：' + esc(String(env.port || '')) + '</div>' +
+          '<div>配置目录：' + esc(env.config_dir || '') + '</div>' +
+          '<div>素材目录：' + esc(env.cover_dir || '') + '</div>';
+      } catch (e) {
+        document.getElementById('genEnvBox').textContent = '读取失败：' + e;
+      }
+    }
+
+    async function saveGeneralSettings() {
+      const hint = document.getElementById('genSaveHint');
+      hint.textContent = '';
+      const payload = {
+        grid_size: parseInt(document.getElementById('genGridSize').value, 10),
+        sort_order: document.getElementById('genSortOrder').value,
+        show_version: document.getElementById('genShowVersion').checked,
+        show_region: document.getElementById('genShowRegion').checked,
+        watch_interval: document.getElementById('genWatchInterval').value.trim(),
+        meta_concurrency: parseInt(document.getElementById('genMetaConcurrency').value, 10),
+        art_cache_days: parseInt(document.getElementById('genArtCacheDays').value, 10),
+        auto_scrape_new: document.getElementById('genAutoScrape').checked
+      };
+      try {
+        const r = await fetch('/api/v1/settings/general', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!r.ok) throw new Error((await r.text()).trim() || ('HTTP ' + r.status));
+        hint.textContent = '已保存';
+        hint.style.color = 'var(--text-green)';
+        loadGames();
+      } catch (e) {
+        hint.textContent = '保存失败：' + e.message;
+        hint.style.color = 'var(--text-red)';
+      }
+    }
+
+    async function cleanArtCache() {
+      const days = parseInt(document.getElementById('genArtCacheDays').value, 10) || 0;
+      const msg = days > 0
+        ? '清理 ' + days + ' 天以前的素材缓存？这些图片会按需重新下载。'
+        : '清空全部素材缓存（截图 / Hero / Logo）？封面不受影响，图片会按需重新下载。';
+      if (!confirm(msg)) return;
+      try {
+        const r = await fetch('/api/v1/art/cache/clean', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ days: days })
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const j = await r.json();
+        alert('已清理 ' + j.removed + ' 个文件，释放 ' + fmtBytes(j.freed));
+        loadGeneralSettings();
+      } catch (e) {
+        alert('清理失败：' + e.message);
       }
     }
 

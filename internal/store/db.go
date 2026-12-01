@@ -34,6 +34,10 @@ type Package struct {
 	// 不允许被启发式重分类覆盖（防止外接盘离线时被错误改回）。
 	CategoryAuthoritative bool `json:"-"`
 
+	// VersionFromParam 表示 version 已从 PKG 内 param.json 的 contentVersion 读到，
+	// 无需重复读取大包。
+	VersionFromParam bool `json:"-"`
+
 	// Meta 刮削到的元数据（仅列表/详情接口按需填充，见 store.Meta）
 	Meta *Meta `json:"meta,omitempty"`
 }
@@ -125,6 +129,19 @@ func (s *Store) initSchema() error {
 	checkCaSQL := `SELECT COUNT(1) FROM pragma_table_info('packages') WHERE name='category_authoritative'`
 	if err := s.db.QueryRow(checkCaSQL).Scan(&caExists); err == nil && caExists == 0 {
 		if _, err := s.db.Exec(`ALTER TABLE packages ADD COLUMN category_authoritative INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+
+	// version_from_param：该记录的版本号是否已从 PKG 内 param.json 读到过。
+	//
+	// 存在的意义是避免每次扫描都去读几十 GB 的大包。param.json 只有几 KB，
+	// 但定位它要读 PKG 尾部头信息，在 NAS 上是几百毫秒级；标记为 1 之后
+	// 增量扫描直接跳过。file_size 变化（换了包）时由 scanner 重置该位。
+	var vfpExists int
+	checkVfpSQL := `SELECT COUNT(1) FROM pragma_table_info('packages') WHERE name='version_from_param'`
+	if err := s.db.QueryRow(checkVfpSQL).Scan(&vfpExists); err == nil && vfpExists == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE packages ADD COLUMN version_from_param INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return err
 		}
 	}
@@ -334,6 +351,7 @@ func (s *Store) migrateContentIDUnique() error {
 			has_cover INTEGER NOT NULL DEFAULT 0,
 			category TEXT DEFAULT 'game',
 			category_authoritative INTEGER NOT NULL DEFAULT 0,
+			version_from_param INTEGER NOT NULL DEFAULT 0,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`INSERT INTO packages_migrated
@@ -455,8 +473,8 @@ func (s *Store) SavePackage(p *Package, coverData []byte) error {
 	query := `
 	INSERT INTO packages (
 		title_id, content_id, title, display_name, is_ps5, platform, version, region,
-		file_path, file_size, has_cover, category, category_authoritative, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		file_path, file_size, has_cover, category, category_authoritative, version_from_param, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 	ON CONFLICT(file_path) DO UPDATE SET
 		title_id = excluded.title_id,
 		content_id = excluded.content_id,
@@ -464,7 +482,16 @@ func (s *Store) SavePackage(p *Package, coverData []byte) error {
 		display_name = CASE WHEN excluded.display_name <> '' THEN excluded.display_name ELSE packages.display_name END,
 		is_ps5 = excluded.is_ps5,
 		platform = excluded.platform,
-		version = excluded.version,
+		-- 版本号：优先用本次从 param.json 读到的权威值；否则沿用库里已有的 PARAM 版本，
+		-- 避免一次没读到就把 "v2.0.6" 降级回文件名推测的 "v2.0"。
+		version = CASE
+			WHEN excluded.version_from_param = 1 THEN excluded.version
+			WHEN packages.version_from_param = 1 AND packages.file_size = excluded.file_size THEN packages.version
+			ELSE excluded.version END,
+		version_from_param = CASE
+			WHEN excluded.version_from_param = 1 THEN 1
+			WHEN packages.file_size = excluded.file_size THEN packages.version_from_param
+			ELSE 0 END,
 		region = excluded.region,
 		file_size = excluded.file_size,
 		has_cover = CASE WHEN excluded.has_cover = 1 THEN 1 ELSE packages.has_cover END,
@@ -481,10 +508,14 @@ func (s *Store) SavePackage(p *Package, coverData []byte) error {
 	if p.CategoryAuthoritative {
 		authInt = 1
 	}
+	vfpInt := 0
+	if p.VersionFromParam {
+		vfpInt = 1
+	}
 
 	_, err := s.db.Exec(query,
 		p.TitleID, p.ContentID, p.Title, p.DisplayName, isPS5Int, p.Platform, p.Version, p.Region,
-		p.FilePath, p.FileSize, hasCover, p.Category, authInt,
+		p.FilePath, p.FileSize, hasCover, p.Category, authInt, vfpInt,
 	)
 	return err
 }
@@ -683,6 +714,26 @@ func (s *Store) UpdateMeta(id int64, category, displayName string) error {
 	_, err := s.db.Exec(`UPDATE packages SET category = ?, display_name = ? WHERE id = ?`,
 		category, displayName, id)
 	return err
+}
+
+// ParamVersionIndex 返回「已从 PKG 内读到版本号」的文件路径集合，
+// 供扫描器跳过重复的大包读取。key 为 file_path，值为记录的 file_size。
+func (s *Store) ParamVersionIndex() (map[string]int64, error) {
+	rows, err := s.db.Query(`SELECT file_path, coalesce(file_size,0) FROM packages WHERE version_from_param = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]int64)
+	for rows.Next() {
+		var p string
+		var sz int64
+		if err := rows.Scan(&p, &sz); err != nil {
+			return nil, err
+		}
+		out[p] = sz
+	}
+	return out, rows.Err()
 }
 
 // ListFilePaths 返回所有记录的 id / title_id / category / 文件路径，

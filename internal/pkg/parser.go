@@ -17,7 +17,10 @@ import (
 var (
 	titleIDRegexp   = regexp.MustCompile(`(CUSA\d{5}|PPSA\d{5})`)
 	contentIDRegexp = regexp.MustCompile(`[A-Z]{2}\d{4}-(CUSA\d{5}|PPSA\d{5})_\d{2}-[A-Z0-9]{16}`)
-	versionRegexp   = regexp.MustCompile(`v?(\d+\.\d+)`)
+	// 版本号：优先匹配三段式 v1.6.38 / 01.018.000，其次才是 v2.0 这样的短写法。
+	// 旧实现只有 `v?(\d+\.\d+)`，会把 1.6.38 截成 1.6、2.0.6 截成 2.0。
+	versionRegexp   = regexp.MustCompile(`(?i)v?(\d{1,2}(?:\.\d{1,3}){1,2})`)
+	versionSuffixRe = regexp.MustCompile(`(?i)\s*-\s*v?\d{1,2}(?:\.\d{1,3}){1,2}`)
 	pngHeader       = []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
 )
 
@@ -104,6 +107,61 @@ func DetectCategory(filePath, title, contentID string) string {
 	return "game"
 }
 
+// DetectCategoryInDir 在「同目录其它 PKG」的参照下判定内容类型。
+//
+// 背景：DLC 与本体平铺在同一个文件夹（不建 DLC 子目录）时，仅靠路径与文件名
+// 完全无法区分——文件名 HP0177-PPSA08680_00-GBRELINKCHARA001-A0100-V0100.pkg
+// 里既没有 "dlc" 字样，也没有 DLC 目录。此时唯一可用的离线规律是：
+//
+//	同一个 TitleID 下，体积最大的那个包是本体，其余同 TitleID 的包是 DLC 或补丁。
+//
+// 这条规律在实测库上成立（本体 80GB vs DLC 700KB），且不依赖目录结构。
+// peers 传入「同目录内所有 PKG 的 文件名 → 字节数」，由调用方一次性收集，
+// 避免依赖 filepath.Walk 的遍历顺序。
+//
+// 若 peers 为空或不含同 TitleID 的其它包，退回 DetectCategory 的多信号启发式。
+func DetectCategoryInDir(filePath string, size int64, titleID, title, contentID string, peers map[string]int64) string {
+	// 1) 明确信号优先：DLC 目录 / 标题关键词 / ContentID 强关键词 / 补丁标记。
+	//    这些命中时不需要看 peers，避免把「DLC 恰好比本体大」的极端情况判错。
+	if c := DetectCategory(filePath, title, contentID); c != "game" {
+		return c
+	}
+	if len(peers) == 0 || titleID == "" {
+		return "game"
+	}
+
+	// 2) 找同 TitleID 的同伴，并定位「本体」（体积最大者）。
+	baseName := filepath.Base(filePath)
+	var maxSize int64 = -1
+	sameTitle := 0
+	for name, sz := range peers {
+		if name == baseName {
+			continue
+		}
+		if !strings.Contains(strings.ToUpper(name), strings.ToUpper(titleID)) {
+			continue
+		}
+		sameTitle++
+		if sz > maxSize {
+			maxSize = sz
+		}
+	}
+	if sameTitle == 0 {
+		return "game" // 同目录没有第二个同 TitleID 的包 → 无从比较
+	}
+
+	// 3) 自己就是最大的 → 本体；否则是无标记的追加内容。
+	//    加一条下限保护：比自己大的同伴必须显著更大（≥8 倍）才认定对方是本体，
+	//    避免「本体 + 同尺寸补丁」被误判成两个包互相都不是本体。
+	if size >= maxSize {
+		return "game"
+	}
+	if maxSize >= size*8 {
+		return "dlc"
+	}
+	return "game"
+}
+
 type PackageInfo struct {
 	TitleID    string
 	ContentID  string
@@ -120,6 +178,8 @@ type PackageInfo struct {
 	HasRealTitle bool
 	// CategoryFromParam 分类来自 param.json 的 applicationCategoryType
 	CategoryFromParam bool
+	// VersionFromParam 版本号来自 param.json 的 contentVersion（权威值）
+	VersionFromParam bool
 }
 
 // pkgEntry PKG 内部 Entry Table 的一条记录
@@ -168,12 +228,20 @@ func openPKG(filePath string) (*pkgReader, error) {
 		return nil, fmt.Errorf("unknown pkg magic")
 	}
 
+	// 计算 CNT 头的真实偏移。见 cntOffset 的注释：一个常见的错误理解是把
+	// FIH 0x58 处的值当成绝对偏移，其实它是从「偏移本身」开始算的差值。
+	off, cerr := cntOffset(file, base)
+	if cerr != nil {
+		file.Close()
+		return nil, cerr
+	}
+
 	chdr := make([]byte, 0x80)
-	if _, err := file.Seek(base, io.SeekStart); err != nil {
+	if _, err := file.ReadAt(chdr, off); err != nil {
 		file.Close()
 		return nil, err
 	}
-	if _, err := io.ReadFull(file, chdr); err != nil || !bytes.Equal(chdr[:4], []byte{0x7F, 'C', 'N', 'T'}) {
+	if !bytes.Equal(chdr[:4], []byte{0x7F, 'C', 'N', 'T'}) {
 		file.Close()
 		return nil, fmt.Errorf("cnt header invalid")
 	}
@@ -185,17 +253,13 @@ func openPKG(filePath string) (*pkgReader, error) {
 		return nil, fmt.Errorf("invalid entry table")
 	}
 
-	if _, err := file.Seek(base+int64(entryTableOff), io.SeekStart); err != nil {
-		file.Close()
-		return nil, err
-	}
 	rawEntries := make([]byte, entryCount*32)
-	if _, err := io.ReadFull(file, rawEntries); err != nil {
+	if _, err := file.ReadAt(rawEntries, off+int64(entryTableOff)); err != nil {
 		file.Close()
 		return nil, err
 	}
 
-	r := &pkgReader{file: file, base: base, entryCount: entryCount}
+	r := &pkgReader{file: file, base: off, entryCount: entryCount}
 	for i := uint32(0); i < entryCount; i++ {
 		e := rawEntries[i*32 : (i+1)*32]
 		r.entries = append(r.entries, pkgEntry{
@@ -212,16 +276,64 @@ func openPKG(filePath string) (*pkgReader, error) {
 			sz := r.entries[i].dataSize
 			if sz > 0 && sz < 10*1024*1024 {
 				nt := make([]byte, sz)
-				if _, err := file.Seek(base+int64(r.entries[i].dataOff), io.SeekStart); err == nil {
-					if _, err := io.ReadFull(file, nt); err == nil {
-						r.nameTable = nt
-					}
+				if _, err := file.ReadAt(nt, off+int64(r.entries[i].dataOff)); err == nil {
+					r.nameTable = nt
 				}
 			}
 			break
 		}
 	}
 	return r, nil
+}
+
+// cntOffset 把 PKG 头里的 offset 字段换算成 CNT 头的真实文件偏移。
+//
+// 实测有两种写法，必须都支持：
+//  1. 绝对偏移——字段值本身就是 CNT 起点。Granblue Relink 主包 0x58 处是
+//     0x1324f30000 = 82224283648，该位置恰好是 7f CNT。
+//  2. 相对偏移——字段值需要加上字段自身的偏移（0x58 / 0x30）。部分打包器这么写。
+//
+// 因此不靠猜测，而是把候选偏移逐个用魔数验证：命中即返回。
+// 这也是唯一可靠的做法——把任一种写死都会让另一半包读不出图标和 param.json。
+func cntOffset(file *os.File, offField int64) (int64, error) {
+	fi, err := file.Stat()
+	if err != nil {
+		return 0, err
+	}
+	size := fi.Size()
+
+	candidates := []int64{
+		offField,        // 绝对偏移（实测主流写法）
+		offField + 0x58, // FIH 相对偏移
+		offField + 0x30, // LIH 相对偏移
+		offField + 0x60,
+		offField - 0x58,
+		offField - 0x30,
+	}
+	magic := make([]byte, 4)
+	for _, cand := range candidates {
+		if cand < 0 || cand+4 > size {
+			continue
+		}
+		if _, err := file.ReadAt(magic, cand); err == nil && bytes.Equal(magic, []byte{0x7F, 'C', 'N', 'T'}) {
+			return cand, nil
+		}
+	}
+
+	// 兜底：在候选值附近 ±2MB 内按 512 字节步长找魔数（打包器可能写近似值）。
+	// 只做有界探测，绝不顺序扫描整包——PS5 PKG 动辄几十 GB。
+	for _, cand := range candidates[:1] {
+		for delta := int64(-2 << 20); delta <= 2<<20; delta += 512 {
+			p := cand + delta
+			if p < 0 || p+4 > size {
+				continue
+			}
+			if _, err := file.ReadAt(magic, p); err == nil && bytes.Equal(magic, []byte{0x7F, 'C', 'N', 'T'}) {
+				return p, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("cnt header not found near 0x%x", offField)
 }
 
 func (r *pkgReader) close() {
@@ -236,10 +348,7 @@ func (r *pkgReader) readEntry(id uint32, limit uint32) []byte {
 		pe := &r.entries[i]
 		if pe.id == id && pe.dataSize > 0 && pe.dataSize <= limit {
 			buf := make([]byte, pe.dataSize)
-			if _, err := r.file.Seek(r.base+int64(pe.dataOff), io.SeekStart); err != nil {
-				return nil
-			}
-			if _, err := io.ReadFull(r.file, buf); err != nil {
+			if _, err := r.file.ReadAt(buf, r.base+int64(pe.dataOff)); err != nil {
 				return nil
 			}
 			return buf
@@ -279,10 +388,7 @@ func (r *pkgReader) readFile(pe *pkgEntry, limit uint32) []byte {
 		return nil
 	}
 	buf := make([]byte, pe.dataSize)
-	if _, err := r.file.Seek(r.base+int64(pe.dataOff), io.SeekStart); err != nil {
-		return nil
-	}
-	if _, err := io.ReadFull(r.file, buf); err != nil {
+	if _, err := r.file.ReadAt(buf, r.base+int64(pe.dataOff)); err != nil {
 		return nil
 	}
 	return buf
@@ -292,6 +398,10 @@ func (r *pkgReader) readFile(pe *pkgEntry, limit uint32) []byte {
 type paramJSON struct {
 	TitleID   string `json:"titleId"`
 	ContentID string `json:"contentId"`
+	// ContentVersion 是权威版本号，形如 "02.000.006"（major.minor.patch，每段补零到三位）。
+	// 文件名里的 "v2.0.6" 只是发布方的写法，两者等价但后者经常被截断，
+	// 因此优先用这里的值——这是「版本号显示不全」的根治点。
+	ContentVersion string `json:"contentVersion"`
 	// ContentType 用指针以区分「字段存在且为 0」（游戏本体）
 	// 与「字段缺失」（追加内容 DLC）——这是 PS5 最可靠的分类依据。
 	// 已对 34 个真实 PKG 验证：本体一律存在且为 0，DLC 一律缺失。
@@ -391,7 +501,55 @@ func ExtractIconFromPKG(filePath string) []byte {
 	return nil
 }
 
+// ParseFilenameOnly 只按文件名构造 PackageInfo，不打开文件内容。
+//
+// 用于「已经读过 PKG」的记录：版本号、TitleID、平台、地区都能从文件名拿到，
+// 省掉一次几十 GB 大包的尾部寻道。包内的真实名称与权威 contentVersion
+// 仍由 Parse 提供，两者在 scanner 里按需组合。
+func ParseFilenameOnly(filePath string) (*PackageInfo, error) {
+	info, err := parseFilenameMeta(filePath)
+	if err != nil {
+		return nil, err
+	}
+	// 文件名能提供的分类线索仍然有效（DLC / patch 目录结构）
+	info.Category = DetectCategory(filePath, info.Title, info.ContentID)
+	return info, nil
+}
+
+// ParseFilenameOnlyInDir 同 ParseFilenameOnly，但当目录里有「同 TitleID 的多个包」时，
+// 用体积关系判定本体 / DLC。peers 由调用方按目录一次性收集（文件名 → 字节数）。
+func ParseFilenameOnlyInDir(filePath string, peers map[string]int64) (*PackageInfo, error) {
+	info, err := parseFilenameMeta(filePath)
+	if err != nil {
+		return nil, err
+	}
+	info.Category = DetectCategoryInDir(filePath, info.FileSize, info.TitleID, info.Title, info.ContentID, peers)
+	return info, nil
+}
+
+// parseFilenameMeta 只从文件名 + stat 构造 PackageInfo，不做分类判定。
+func parseFilenameMeta(filePath string) (*PackageInfo, error) {
+	info := &PackageInfo{
+		Version:  "v1.0.0",
+		Category: "game",
+	}
+	parseFromFilename(filepath.Base(filePath), info)
+	if fi, err := os.Stat(filePath); err == nil {
+		info.FileSize = fi.Size()
+	} else {
+		return nil, err
+	}
+	return info, nil
+}
+
 func Parse(filePath string) (*PackageInfo, error) {
+	return ParseInDir(filePath, nil)
+}
+
+// ParseInDir 同 Parse，但允许传入「同目录里其它 PKG 的文件名 → 字节数」。
+// peers 非空且同 TitleID 存在多个包时，用体积关系判定本体 / DLC，
+// 解决「DLC 与本体平铺在同一目录、文件名里没有 dlc 字样」的漏判。
+func ParseInDir(filePath string, peers map[string]int64) (*PackageInfo, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("打开文件失败: %w", err)
@@ -425,13 +583,18 @@ func Parse(filePath string) (*PackageInfo, error) {
 		}
 
 		if base >= 0 {
+			// 与 openPKG 共用同一套偏移换算，避免两处各自猜错
+			off := base
+			if !bytes.Equal(header[:4], []byte{0x7F, 'C', 'N', 'T'}) {
+				if o, cerr := cntOffset(file, base); cerr == nil {
+					off = o
+				}
+			}
 			chdr := make([]byte, 0x80)
-			if _, err := file.Seek(base, io.SeekStart); err == nil {
-				if _, err := io.ReadFull(file, chdr); err == nil && bytes.Equal(chdr[:4], []byte{0x7F, 'C', 'N', 'T'}) {
-					cidRaw := strings.TrimRight(string(chdr[0x40:0x40+48]), "\x00")
-					if match := contentIDRegexp.FindString(cidRaw); match != "" {
-						info.ContentID = match
-					}
+			if _, err := file.ReadAt(chdr, off); err == nil && bytes.Equal(chdr[:4], []byte{0x7F, 'C', 'N', 'T'}) {
+				cidRaw := strings.TrimRight(string(chdr[0x40:0x40+48]), "\x00")
+				if match := contentIDRegexp.FindString(cidRaw); match != "" {
+					info.ContentID = match
 				}
 			}
 		}
@@ -488,6 +651,11 @@ func Parse(filePath string) (*PackageInfo, error) {
 		if info.TitleID == "" && pj.TitleID != "" {
 			info.TitleID = strings.TrimSpace(pj.TitleID)
 		}
+		// 权威版本号覆盖文件名推测值
+		if v := normalizeContentVersion(pj.ContentVersion); v != "" {
+			info.Version = v
+			info.VersionFromParam = true
+		}
 
 		switch {
 		case pj.ContentType == nil:
@@ -510,9 +678,9 @@ func Parse(filePath string) (*PackageInfo, error) {
 		}
 	}
 
-	// param.json 不可用时，回退到多信号启发式
+	// param.json 不可用时，回退到多信号启发式（有 peers 时叠加体积关系判定）
 	if !info.CategoryFromParam {
-		info.Category = DetectCategory(filePath, info.Title, info.ContentID)
+		info.Category = DetectCategoryInDir(filePath, info.FileSize, info.TitleID, info.Title, info.ContentID, peers)
 	}
 
 	return info, nil
@@ -679,12 +847,10 @@ func parseFromFilename(filename string, info *PackageInfo) {
 		info.ContentID = match
 	}
 
-	if match := versionRegexp.FindString(cleanName); match != "" {
-		if strings.HasPrefix(match, "v") {
-			info.Version = match
-		} else {
-			info.Version = "v" + match
-		}
+	// 版本号先剥掉 TitleID（PPSA08680 里的 08680 不是版本），再从剩余部分里找。
+	nameForVersion := titleIDRegexp.ReplaceAllString(cleanName, " ")
+	if match := versionRegexp.FindString(nameForVersion); match != "" {
+		info.Version = normalizeVersion(match)
 	}
 
 	lower := strings.ToLower(cleanName)
@@ -703,7 +869,15 @@ func parseFromFilename(filename string, info *PackageInfo) {
 
 	parts := strings.Split(cleanName, " - ")
 	if len(parts) > 0 && strings.TrimSpace(parts[0]) != "" {
-		info.Title = strings.TrimSpace(parts[0])
+		// 标题里可能还挂着版本尾巴，如 "Gran Turismo® 7 - v1.710.0" 的第一段是干净的，
+		// 但 "007 First Light - v1.18.0" 这种整体被 Split 后同样只剩首段。
+		title := strings.TrimSpace(parts[0])
+		title = versionSuffixRe.ReplaceAllString(title, "")
+		if strings.TrimSpace(title) != "" {
+			info.Title = strings.TrimSpace(title)
+		} else {
+			info.Title = cleanName
+		}
 	} else {
 		name := titleIDRegexp.ReplaceAllString(cleanName, "")
 		name = versionRegexp.ReplaceAllString(name, "")
@@ -717,6 +891,52 @@ func parseFromFilename(filename string, info *PackageInfo) {
 			info.Title = cleanName
 		}
 	}
+}
+
+// normalizeVersion 把 "2.0.6" / "v2.0.6" / "01.018.000" 统一成带 v 前缀的形态。
+//
+// 只做前缀归一，不补零也不截断：展示层负责把 "02.000.006" 渲染得好看些，
+// 但数据库里保留原始精度——否则又要重演「2.0.6 被截成 2.0」的老问题。
+func normalizeVersion(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V")
+	if v == "" {
+		return ""
+	}
+	return "v" + v
+}
+
+// normalizeContentVersion 把 param.json 的 contentVersion（"02.000.006"）转成展示版本。
+//
+// 规则：逐段去掉无意义的补零，但保留三段结构。只有当末两段全为 0 时才折成两段，
+// 这样 "01.000.000" → "1.0"、"02.000.006" → "2.0.6"、"01.018.000" → "1.18"。
+func normalizeContentVersion(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	segs := strings.Split(v, ".")
+	out := make([]string, 0, len(segs))
+	for _, s := range segs {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		// 去掉前导 0，但保留单个 "0"
+		trimmed := strings.TrimLeft(s, "0")
+		if trimmed == "" {
+			trimmed = "0"
+		}
+		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	// 末段为 0 且有三段以上时折叠，避免 "1.18.0" 这种冗余
+	for len(out) > 2 && out[len(out)-1] == "0" {
+		out = out[:len(out)-1]
+	}
+	return "v" + strings.Join(out, ".")
 }
 
 // FetchOnlineCoverByGameID 从 PlayStation Store 官方商品页抓取「竖版」官方封面

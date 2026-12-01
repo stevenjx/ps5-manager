@@ -51,6 +51,11 @@ type ServerHandler struct {
 	meta       *meta.Pipeline
 	// odGames 最近一次 Overdrive manifest 的游戏数，供 ping 秒回（探活不查库）。
 	odGames atomic.Int64
+
+	// 素材下载的并发合并与失败避让（见 metadata.go）。
+	artGroup  singleFlight
+	artFailMu sync.Mutex
+	artFailAt map[string]time.Time
 }
 
 func NewServerHandler(cfg Config, st *store.Store, sc *scanner.Scanner, disc *discovery.Discoverer, inst *installer.Client, reg *presence.Registry) *ServerHandler {
@@ -75,6 +80,8 @@ func (h *ServerHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/install/status", h.handleInstallStatus)
 	mux.HandleFunc("/api/v1/install/report", h.handleInstallReport)
 	mux.HandleFunc("/api/v1/settings", h.handleSettings)
+	mux.HandleFunc("/api/v1/settings/general", h.handleGeneralSettings)
+	mux.HandleFunc("/api/v1/art/cache/clean", h.handleArtCacheCleanup)
 	mux.HandleFunc("/api/v1/browse", h.handleBrowse)
 	mux.HandleFunc("/api/v1/progress", h.handleProgress)
 

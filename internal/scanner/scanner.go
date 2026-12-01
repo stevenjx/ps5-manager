@@ -28,6 +28,12 @@ type Scanner struct {
 	meta          *meta.Pipeline
 	rootsProvider func() []string
 	progress      EnrichProgress
+
+	// knownParam 记录「已经从 PKG 内读到版本号」的文件 → 文件大小，
+	// 用于跳过重复的尾部读取（见 shouldReadParam）。
+	knownMu    sync.Mutex
+	knownParam map[string]int64
+	knownErr   bool
 }
 
 func NewScanner(s *store.Store, cs *cover.Store) *Scanner {
@@ -81,6 +87,9 @@ func (s *Scanner) ScanDirectory(ctx context.Context, dirPath string) error {
 	}
 
 	log.Printf("[Scanner] 开始扫描目录: %s", absPath)
+	// 逐目录处理，而不是逐文件：DLC 与本体平铺在同一文件夹时，只能靠
+	// 「同 TitleID 下谁最大 = 本体」来分辨，这要求处理某个文件时能看到同目录
+	// 的其它包，而 filepath.Walk 的遍历顺序不可依赖。
 	return filepath.Walk(absPath, func(path string, fileInfo os.FileInfo, err error) error {
 		if err != nil {
 			return nil
@@ -93,17 +102,46 @@ func (s *Scanner) ScanDirectory(ctx context.Context, dirPath string) error {
 		}
 
 		if fileInfo.IsDir() {
-			return nil
-		}
-		if ignoredFile(path) {
-			return nil
-		}
-
-		if strings.ToLower(filepath.Ext(path)) == ".pkg" {
-			s.handlePKG(path)
+			return s.scanDirGroup(ctx, path)
 		}
 		return nil
 	})
+}
+
+// scanDirGroup 处理一个目录下的全部 PKG：先建 peers 清单，再逐个解析入库。
+func (s *Scanner) scanDirGroup(ctx context.Context, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+
+	peers := make(map[string]int64, len(entries))
+	var paths []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if ignoredFile(name) || strings.ToLower(filepath.Ext(name)) != ".pkg" {
+			continue
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			continue
+		}
+		peers[name] = info.Size()
+		paths = append(paths, filepath.Join(dir, name))
+	}
+
+	for _, p := range paths {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		s.handlePKGWithPeers(p, peers)
+	}
+	return nil
 }
 
 // ScanFile 解析并入库单个游戏文件（供实时监测增量调用）
@@ -140,11 +178,44 @@ func (s *Scanner) RemoveFiles(paths []string) {
 }
 
 // handlePKG 解析并入库 PlayStation PKG
+//
+// 性能关键：param.json 里有权威的 contentVersion 与分类，但定位它需要读 PKG
+// 尾部头信息。NAS 上几十 GB 的包做一次额外 IO 要数百毫秒，全库扫描时会累加。
+// 因此这里分两级：
+//
+//  1. 快路径——文件名解析 + 一条记录级 stat。版本号用文件名里的值
+//     （现在已支持三段式 v1.6.38），足够展示。
+//  2. 慢路径——仅当记录「从未读过 PKG」或「文件大小变了（换了包）」时，
+//     才打开 PKG 读 param.json，拿到权威 contentVersion 与真实名称。
+//
+// 这样首屏不再为每个大包付出一次尾部寻道，而新包的版本号依然是精确的。
 func (s *Scanner) handlePKG(path string) {
-	parsed, err := pkg.Parse(path)
+	s.handlePKGWithPeers(path, nil)
+}
+
+// handlePKGWithPeers 解析并入库单个 PKG。peers 为「同目录全部 PKG 的文件名 → 字节数」，
+// 用于在 DLC/本体平铺时按体积关系分类；为 nil 时退回纯文件名启发式。
+func (s *Scanner) handlePKGWithPeers(path string, peers map[string]int64) {
+	fi, statErr := os.Stat(path)
+	if statErr != nil {
+		log.Printf("[Scanner] 无法读取文件信息，跳过: %s: %v", path, statErr)
+		return
+	}
+
+	parsed, err := pkg.ParseFilenameOnlyInDir(path, peers)
 	if err != nil {
 		log.Printf("[Scanner] 解析 PKG 失败跳过: %s: %v", path, err)
 		return
+	}
+	parsed.FileSize = fi.Size()
+
+	// 是否需要读包内 param.json
+	if s.shouldReadParam(path, fi.Size()) {
+		if info, perr := pkg.ParseInDir(path, peers); perr == nil {
+			// 包内信息优先，但用文件名解析的结果托底（有些包 param.json 不可读）
+			parsed = info
+			parsed.FileSize = fi.Size()
+		}
 	}
 
 	// 展示名：优先 PKG 内 param.json 真实名称；DLC 无真实名时才做标签美化
@@ -163,13 +234,41 @@ func (s *Scanner) handlePKG(path string) {
 		FilePath:              path,
 		FileSize:              parsed.FileSize,
 		CategoryAuthoritative: parsed.CategoryFromParam,
+		VersionFromParam:      parsed.VersionFromParam,
 	}
 
 	if err := s.store.SavePackage(rec, parsed.CoverImage); err != nil {
 		log.Printf("[Scanner] 保存入库失败: %s: %v", path, err)
 		return
 	}
-	log.Printf("[Scanner] 已收录 %s [%s] (%s): %s", parsed.Platform, parsed.Category, parsed.TitleID, displayName)
+	log.Printf("[Scanner] 已收录 %s [%s] (%s): %s %s", parsed.Platform, parsed.Category, parsed.TitleID, displayName, parsed.Version)
+}
+
+// shouldReadParam 判断是否值得为这个文件打开 PKG 读 param.json。
+//
+// 只有两种情况要读：库里没有这条记录（新包），或文件大小与记录不同（换包了）。
+// 其余情况沿数据库里已经读到的结果，避免每次启动都去寻道。
+func (s *Scanner) shouldReadParam(path string, size int64) bool {
+	s.knownMu.Lock()
+	defer s.knownMu.Unlock()
+	if s.knownParam == nil {
+		idx, err := s.store.ParamVersionIndex()
+		if err != nil {
+			// 读不到索引时保守处理：不读包，靠文件名解析
+			log.Printf("[Scanner] 读取版本索引失败，本轮跳过包内解析: %v", err)
+			s.knownParam = map[string]int64{}
+			s.knownErr = true
+			return false
+		}
+		s.knownParam = idx
+	}
+	if s.knownErr {
+		return false
+	}
+	if prev, ok := s.knownParam[path]; ok && prev == size {
+		return false
+	}
+	return true
 }
 
 // PruneMissing 删除「文件已不存在」的记录。
@@ -360,7 +459,10 @@ func (s *Scanner) ReclassifyCategories() {
 
 		want := p.Category
 		if !p.CategoryAuthoritative {
-			want = pkg.DetectCategory(p.FilePath, p.Title, p.ContentID)
+			// 带上同目录的其它包重新判定：已有记录大多是在「平铺 DLC」支持下线前
+			// 入库的，那时只有一个包的目录里看不出谁大谁小，于是 DLC 被记成本体。
+			want = pkg.DetectCategoryInDir(p.FilePath, p.FileSize, p.TitleID, p.Title, p.ContentID,
+				s.peersFor(p.FilePath))
 		}
 
 		wantDisplay := p.DisplayName
@@ -382,4 +484,26 @@ func (s *Scanner) ReclassifyCategories() {
 	if fixed > 0 {
 		log.Printf("[Scanner] 分类/名称校正完成：共修正 %d 条记录", fixed)
 	}
+}
+
+// peersFor 收集某个文件同目录下全部 PKG 的文件名 → 字节数，
+// 供「平铺 DLC」的体积关系判定使用。目录不可读时返回 nil。
+func (s *Scanner) peersFor(filePath string) map[string]int64 {
+	dir := filepath.Dir(filePath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	peers := make(map[string]int64, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || ignoredFile(e.Name()) || strings.ToLower(filepath.Ext(e.Name())) != ".pkg" {
+			continue
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			continue
+		}
+		peers[e.Name()] = info.Size()
+	}
+	return peers
 }
