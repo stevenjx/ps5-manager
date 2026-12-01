@@ -2,7 +2,6 @@ package meta
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -151,17 +150,6 @@ func (c Config) HasSGDB() bool {
 	return strings.TrimSpace(c.SteamGridDBKey) != ""
 }
 
-// CacheDirFor 返回缓存目录（若配置为相对路径则基于 baseDir 解析）
-func (c Config) CacheDirFor(baseDir string) string {
-	if c.CacheDir == "" {
-		return filepath.Join(baseDir, "meta-cache")
-	}
-	if filepath.IsAbs(c.CacheDir) {
-		return c.CacheDir
-	}
-	return filepath.Join(baseDir, c.CacheDir)
-}
-
 // Mask 返回脱敏后的凭证摘要，供界面回显（只显示末尾 4 位）
 func Mask(secret string) string {
 	s := strings.TrimSpace(secret)
@@ -188,18 +176,4 @@ func envBool(key string, def bool) bool {
 		return false
 	}
 	return def
-}
-
-func envList(key string) []string {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return nil
-	}
-	var out []string
-	for _, p := range strings.Split(raw, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }

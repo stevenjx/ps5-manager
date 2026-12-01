@@ -139,9 +139,23 @@ func (s *Scanner) scanDirGroup(ctx context.Context, dir string) error {
 			return ctx.Err()
 		default:
 		}
-		s.handlePKGWithPeers(p, peers)
+		s.handlePKGSafely(p, peers)
 	}
 	return nil
+}
+
+// handlePKGSafely 在解析单个包时兜住 panic。
+//
+// 一个截断的 PKG、容量对不上的稀疏文件、或者将来某处漏掉的边界检查，
+// 只要 panic 一次，整条扫描（进而是启动流程、目录监测）就断了，
+// 用户看到的是「库里少了一半游戏」。宁可跳过这一个包并留下日志。
+func (s *Scanner) handlePKGSafely(path string, peers map[string]int64) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("[Scanner] 解析异常已拦截，跳过该包: %s: %v", path, rec)
+		}
+	}()
+	s.handlePKGWithPeers(path, peers)
 }
 
 // ScanFile 解析并入库单个游戏文件（供实时监测增量调用）
@@ -190,7 +204,7 @@ func (s *Scanner) RemoveFiles(paths []string) {
 //
 // 这样首屏不再为每个大包付出一次尾部寻道，而新包的版本号依然是精确的。
 func (s *Scanner) handlePKG(path string) {
-	s.handlePKGWithPeers(path, nil)
+	s.handlePKGSafely(path, nil)
 }
 
 // handlePKGWithPeers 解析并入库单个 PKG。peers 为「同目录全部 PKG 的文件名 → 字节数」，
@@ -462,6 +476,9 @@ func (s *Scanner) ReclassifyCategories() {
 	}
 
 	fixed := 0
+	// 同一个目录往往有几十个包（本体 + DLC + 补丁），每个都 ReadDir 一次纯属浪费。
+	// 按目录缓存 peers，一次目录读盘服务全部记录。
+	peerCache := make(map[string]map[string]int64)
 	for i := range list {
 		p := list[i]
 
@@ -469,8 +486,13 @@ func (s *Scanner) ReclassifyCategories() {
 		if !p.CategoryAuthoritative {
 			// 带上同目录的其它包重新判定：已有记录大多是在「平铺 DLC」支持下线前
 			// 入库的，那时只有一个包的目录里看不出谁大谁小，于是 DLC 被记成本体。
-			want = pkg.DetectCategoryInDir(p.FilePath, p.FileSize, p.TitleID, p.Title, p.ContentID,
-				s.peersFor(p.FilePath))
+			dir := filepath.Dir(p.FilePath)
+			peers, ok := peerCache[dir]
+			if !ok {
+				peers = s.peersFor(p.FilePath)
+				peerCache[dir] = peers
+			}
+			want = pkg.DetectCategoryInDir(p.FilePath, p.FileSize, p.TitleID, p.Title, p.ContentID, peers)
 		}
 
 		wantDisplay := p.DisplayName

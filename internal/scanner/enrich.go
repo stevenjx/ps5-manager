@@ -131,6 +131,17 @@ func (s *Scanner) EnrichAll(ctx context.Context, platforms []string, force bool)
 			go func(t store.MetaTarget) {
 				defer wg.Done()
 				defer func() { <-sem }()
+				// 单条记录的刮削出错（畸形 SFO / 第三方返回异常结构导致的空指针）
+				// 不能把整个进程带走：这个 worker 之外还有 HTTP 服务、扫描器、
+				// 实时监测在跑。panic 只影响这一条，记日志后按失败计数。
+				defer func() {
+					if rec := recover(); rec != nil {
+						log.Printf("[Scanner] 刮削异常已拦截 %s (id=%d): %v", t.Title, t.ID, rec)
+						s.enrichMu.Lock()
+						s.progress.Failed++
+						s.enrichMu.Unlock()
+					}
+				}()
 
 				s.enrichMu.Lock()
 				s.progress.Current = t.DisplayName

@@ -27,6 +27,23 @@ import (
 	"ps5-manager/internal/watcher"
 )
 
+// safeGo 启动一个后台任务，并兜住其中的 panic。
+//
+// 背景任务（预热索引、目录监测、刮削、缓存清理）都不在 HTTP 请求的调用栈上，
+// 没有 recover 时一个 nil 解引用就会让整个进程退出——用户那边表现为
+// 「服务莫名其妙没了」，而日志里只有一行 panic。这里统一兜底：
+// 出错只影响该后台任务，HTTP 服务与其它任务继续跑。
+func safeGo(what string, fn func()) {
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("[Panic] 后台任务 %s 异常已拦截: %v", what, rec)
+			}
+		}()
+		fn()
+	}()
+}
+
 func main() {
 	defaultConfigDir := os.Getenv("CONFIG_DIR")
 	if defaultConfigDir == "" {
@@ -75,11 +92,11 @@ func main() {
 
 	// 预热 Overdrive 的离线介绍索引（config/overdrive_games）：不阻塞启动，
 	// 但第一次清单请求通常已经就绪。
-	go func() {
+	safeGo("预热 Overdrive 离线索引", func() {
 		started := time.Now()
 		meta.WarmOverdriveGames(defaultConfigDir)
 		log.Printf("[Overdrive] 离线介绍索引就绪（%s）", time.Since(started).Round(time.Millisecond))
-	}()
+	})
 
 	// 2.2 元数据刮削流水线
 	//     优先级：环境变量 > settings 表 > 默认值；
@@ -108,7 +125,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go func() {
+	safeGo("启动扫描与刮削", func() {
 		log.Println("Performing startup library scan...")
 		scanDirs := st.GetScanDirs(*gamesDir)
 		sc.ScanDirectories(ctx, scanDirs)
@@ -117,16 +134,16 @@ func main() {
 		// 即使关闭了在线刮削，本地 gamelist.xml 仍会被读取（离线可用）。
 		log.Println("[Meta] 开始为缺失元数据的游戏执行刮削...")
 		sc.EnrichAll(ctx, nil, false)
-	}()
+	})
 
 	// 3.5 启动实时目录监测：新增/删除游戏文件后自动增量更新
 	wt := watcher.New(sc, func() []string {
 		return st.GetScanDirs(*gamesDir)
 	}, *watchInterval)
-	go wt.Run(ctx)
+	safeGo("目录监测", func() { wt.Run(ctx) })
 
 	// 3.6 素材缓存定时清理（保留天数来自「常规」设置，0 表示不启用）
-	go handler.RunArtCacheAutoCleanup(ctx)
+	safeGo("素材缓存清理", func() { handler.RunArtCacheAutoCleanup(ctx) })
 
 	// 4. 配置 HTTP 服务与路由
 	mux := http.NewServeMux()
@@ -137,6 +154,14 @@ func main() {
 		// 全局 CORS：Overdrive 的网页端可直接 fetch 这些只读接口。
 		// 外层再包一层在线主机记录：主机每发一个请求，我们就能知道它的 IP。
 		Handler: server.CORS(server.ObservePresence(reg, mux)),
+		// 超时保护：没有这几项时，一个连上就不说话的客户端（手机休眠、
+		// 主机断网、NAT 半开连接）会永久占住一个连接槽；慢速发送大文件时
+		// 还能把整个进程的文件句柄耗光。ReadHeaderTimeout 是最关键的一项，
+		// 它挡住 Slowloris 式的「只发头部不发完」攻击。
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      0, // 由各下载处理器自行控制：大 PKG 需要长时间写
+		IdleTimeout:       120 * time.Second,
 	}
 
 	log.Printf("[Dirs] 扫描目录: %v（环境变量 PS5_DIR/PS4_DIR 优先）",

@@ -12,7 +12,7 @@ func (*ServerHandler) handleWebIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// 禁止浏览器缓存 index，确保代码改动立刻生效
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	w.Write([]byte(indexHTML))
+	w.Write(indexHTMLBytes)
 }
 
 const indexHTML = `<!DOCTYPE html>
@@ -1933,3 +1933,6 @@ const indexHTML = `<!DOCTYPE html>
   </script>
 </body>
 </html>`
+
+// indexHTMLBytes 在包初始化时把常量转成 []byte，省掉每次请求的一次大字符串拷贝。
+var indexHTMLBytes = []byte(indexHTML)

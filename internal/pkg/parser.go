@@ -501,22 +501,13 @@ func ExtractIconFromPKG(filePath string) []byte {
 	return nil
 }
 
-// ParseFilenameOnly 只按文件名构造 PackageInfo，不打开文件内容。
+// ParseFilenameOnlyInDir 只按文件名构造 PackageInfo，不打开文件内容。
 //
 // 用于「已经读过 PKG」的记录：版本号、TitleID、平台、地区都能从文件名拿到，
 // 省掉一次几十 GB 大包的尾部寻道。包内的真实名称与权威 contentVersion
-// 仍由 Parse 提供，两者在 scanner 里按需组合。
-func ParseFilenameOnly(filePath string) (*PackageInfo, error) {
-	info, err := parseFilenameMeta(filePath)
-	if err != nil {
-		return nil, err
-	}
-	// 文件名能提供的分类线索仍然有效（DLC / patch 目录结构）
-	info.Category = DetectCategory(filePath, info.Title, info.ContentID)
-	return info, nil
-}
-
-// ParseFilenameOnlyInDir 同 ParseFilenameOnly，但当目录里有「同 TitleID 的多个包」时，
+// 由 ParseInDir 提供，两者在 scanner 里按需组合。
+//
+// 与 ParseInDir 的差别在于「同目录里有多个同 TitleID 的包」时，
 // 用体积关系判定本体 / DLC。peers 由调用方按目录一次性收集（文件名 → 字节数）。
 func ParseFilenameOnlyInDir(filePath string, peers map[string]int64) (*PackageInfo, error) {
 	info, err := parseFilenameMeta(filePath)
@@ -542,11 +533,7 @@ func parseFilenameMeta(filePath string) (*PackageInfo, error) {
 	return info, nil
 }
 
-func Parse(filePath string) (*PackageInfo, error) {
-	return ParseInDir(filePath, nil)
-}
-
-// ParseInDir 同 Parse，但允许传入「同目录里其它 PKG 的文件名 → 字节数」。
+// ParseInDir 从 PKG 文件名与包内 param.json 构造 PackageInfo。
 // peers 非空且同 TitleID 存在多个包时，用体积关系判定本体 / DLC，
 // 解决「DLC 与本体平铺在同一目录、文件名里没有 dlc 字样」的漏判。
 func ParseInDir(filePath string, peers map[string]int64) (*PackageInfo, error) {

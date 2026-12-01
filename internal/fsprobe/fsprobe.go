@@ -12,6 +12,7 @@ package fsprobe
 import (
 	"errors"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -66,9 +67,94 @@ func Stat(path string) (os.FileInfo, error) {
 	}
 }
 
+// StatCached 与 Stat 相同，但结果在 5 秒内复用（成功与普通失败都缓存；
+// 熔断期间的结果不缓存，恢复后立刻重新探测）。
+func StatCached(path string) (os.FileInfo, error) {
+	now := time.Now()
+	existsCache.Lock()
+	if e, ok := existsCache.m[path]; ok && now.UnixNano() < e.expires {
+		existsCache.Unlock()
+		if e.ok {
+			// 缓存只记「存在与否」，不保留 FileInfo；调用方要 FileInfo 时重新 Stat
+			// （成功路径上这是一次本地开销极小的调用，且仍受熔断保护）。
+			return Stat(path)
+		}
+		existsCache.Unlock()
+		return nil, ErrUnavailable
+	}
+	existsCache.Unlock()
+
+	info, err := Stat(path)
+	if Down() {
+		return info, err
+	}
+
+	existsCache.Lock()
+	if existsCache.m == nil {
+		existsCache.m = make(map[string]existsEntry)
+	}
+	existsCache.m[path] = existsEntry{ok: err == nil, expires: now.Add(ExistsTTL).UnixNano()}
+	existsCache.Unlock()
+	return info, err
+}
+
 // Exists 报告 path 是否存在。探测不了时按「不存在」处理，与「文件已被删除」一致，
 // 这样界面上不会出现已经打不开的条目。
 func Exists(path string) bool {
 	_, err := Stat(path)
 	return err == nil
+}
+
+// ExistsTTL 「存在性」结果的复用时长。
+//
+// /api/v1/games 每次请求都要把所有记录探一遍（本体 + DLC 上百条），
+// 而游戏目录多在 CIFS/NFS 上——一次刷新就是上百次网络 stat。
+// 5 秒足够把同一屏的多端并发、连续刷新合并掉，又不至于让用户删掉文件后
+// 半天看不到变化。
+const ExistsTTL = 5 * time.Second
+
+type existsEntry struct {
+	ok      bool
+	expires int64 // UnixNano
+}
+
+var existsCache struct {
+	sync.Mutex
+	m map[string]existsEntry
+}
+
+// ExistsCached 与 Exists 相同，但 5 秒内对同一路径只真正探测一次。
+//
+// 拿不到结论（存储熔断中）时不写缓存，恢复后能立刻重新探测。
+func ExistsCached(path string) bool {
+	now := time.Now()
+	existsCache.Lock()
+	if e, ok := existsCache.m[path]; ok && now.UnixNano() < e.expires {
+		existsCache.Unlock()
+		return e.ok
+	}
+	existsCache.Unlock()
+
+	ok := Exists(path)
+
+	// 熔断期间（而不是「文件真没了」）不缓存，否则挂载恢复后还要再等一轮
+	if Down() {
+		return ok
+	}
+
+	existsCache.Lock()
+	if existsCache.m == nil {
+		existsCache.m = make(map[string]existsEntry)
+	}
+	// 顺手清掉过期项，避免长期运行后无限膨胀
+	if len(existsCache.m) > 4096 {
+		for k, v := range existsCache.m {
+			if now.UnixNano() >= v.expires {
+				delete(existsCache.m, k)
+			}
+		}
+	}
+	existsCache.m[path] = existsEntry{ok: ok, expires: now.Add(ExistsTTL).UnixNano()}
+	existsCache.Unlock()
+	return ok
 }

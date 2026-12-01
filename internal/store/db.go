@@ -55,10 +55,22 @@ func NewStore(dbPath, coverDir string) (*Store, error) {
 		return nil, err
 	}
 
-	db, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_busy_timeout=5000")
+	// _synchronous=NORMAL：WAL 下的推荐值。FULL 会在每次提交时 fsync，
+	// 而本库的写入只是「扫描到的游戏记录」，掉电最多丢最后一次扫描结果，
+	// 不值得为它把每条 UPDATE 都变成一次磁盘同步（NAS 上尤其明显）。
+	db, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_busy_timeout=5000&_synchronous=NORMAL")
 	if err != nil {
 		return nil, err
 	}
+
+	// 限制连接数。WAL 允许多读单写，连接放开不管会带来两个问题：
+	//   1. 扫描器批量写入时，一堆连接争同一把写锁，busy_timeout 到了就报 database is locked；
+	//   2. 每个连接都有自己的页缓存，几十个连接能把内存吃光（iStoreOS 那点内存很紧）。
+	// 4 个连接足够跑满「列表查询 + 元数据查询 + 扫描写入」的并发。
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(2)
+	// 连接复用超过 30 分钟就回收，避免长期运行后残留旧页缓存。
+	db.SetConnMaxLifetime(30 * time.Minute)
 
 	s := &Store{
 		db:       db,

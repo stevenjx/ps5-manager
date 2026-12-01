@@ -69,3 +69,78 @@ func TestDownExpires(t *testing.T) {
 		t.Error("Down() = true after the deadline passed")
 	}
 }
+
+// resetCache 清空存在性缓存，避免一个用例影响下一个。
+func resetCache() {
+	existsCache.Lock()
+	existsCache.m = nil
+	existsCache.Unlock()
+}
+
+// 存在性缓存的意义：同一屏多端并发刷新时，不能对同一个 NAS 文件反复 stat。
+// 这里用「删掉文件后缓存仍然报存在」来证明命中，用「清缓存后立刻报不存在」证明之前是缓存。
+func TestExistsCachedReusesResultWithinTTL(t *testing.T) {
+	reset()
+	resetCache()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.pkg")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if !ExistsCached(file) {
+		t.Fatalf("ExistsCached(%q) = false, want true", file)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	// TTL 内应沿用上次结论（true），不对已消失的路径重新探测
+	if !ExistsCached(file) {
+		t.Error("TTL 内应命中缓存返回 true")
+	}
+	resetCache()
+	if ExistsCached(file) {
+		t.Error("清掉缓存后应重新探测并返回 false")
+	}
+}
+
+// 熔断期间的结果不能被缓存，否则挂载恢复后还要再等一个 TTL 才能看到文件。
+func TestExistsCachedDoesNotCacheWhileDown(t *testing.T) {
+	reset()
+	resetCache()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.pkg")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	markDown()
+	if ExistsCached(file) {
+		t.Error("熔断期间应返回 false")
+	}
+	reset()
+	if !ExistsCached(file) {
+		t.Error("熔断恢复后应立即能探测到文件，说明熔断期间的结果没被缓存")
+	}
+}
+
+// StatCached 在缓存命中「存在」时仍要给出可用的 FileInfo。
+func TestStatCachedReturnsInfoOnHit(t *testing.T) {
+	reset()
+	resetCache()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.pkg")
+	if err := os.WriteFile(file, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 3; i++ {
+		fi, err := StatCached(file)
+		if err != nil {
+			t.Fatalf("第 %d 次 StatCached 返回错误: %v", i, err)
+		}
+		if fi.Size() != 5 {
+			t.Fatalf("第 %d 次 Size() = %d, want 5", i, fi.Size())
+		}
+	}
+}

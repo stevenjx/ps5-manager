@@ -490,11 +490,6 @@ func CleanName(s string) string {
 	return strings.Trim(s, " -_·.")
 }
 
-// CleanFileName 先去掉扩展名再清洗，用于文件名（而非目录名）。
-func CleanFileName(name string) string {
-	return CleanName(strings.TrimSuffix(name, filepath.Ext(name)))
-}
-
 // DetectPlatform 把库内目录名映射为平台 slug；无法识别返回空串。
 func DetectPlatform(dirName string) string {
 	key := strings.ToLower(strings.TrimSpace(dirName))

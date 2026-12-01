@@ -197,7 +197,7 @@ func filterExistingPackages(list []store.Package) []store.Package {
 		go func(i int) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			keep[i] = fsprobe.Exists(list[i].FilePath)
+			keep[i] = fsprobe.ExistsCached(list[i].FilePath)
 		}(i)
 	}
 	wg.Wait()
