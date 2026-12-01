@@ -130,6 +130,86 @@ func TestDuplicateContentIDDedupe(t *testing.T) {
 	}
 }
 
+// TestSavePackageKeepsIdentityOnFastPath 快路径（不读包内 param.json）不能用空值
+// 覆盖库里已知的 title_id / content_id。
+//
+// 线上真实事故：一次快路径扫描把 31 条 title_id、44 条 content_id 洗成空串，
+// 导致 DLC 失去归属、列表里出现一堆 "[OCTOPATH TRAVELER II]-[PPSA09809]" 这样的原始文件名。
+func TestSavePackageKeepsIdentityOnFastPath(t *testing.T) {
+	st, _ := newTestStore(t)
+	const path = "/tmp/g/Some Game.pkg"
+
+	full := &Package{
+		TitleID: "PPSA09809", ContentID: "HP0082-PPSA09809_00-OCTOPATH2",
+		Title: "OCTOPATH TRAVELER II", Platform: "PS5", Category: "game",
+		FilePath: path, FileSize: 100,
+	}
+	if err := st.SavePackage(full, nil); err != nil {
+		t.Fatalf("首次入库失败: %v", err)
+	}
+
+	// 快路径：文件名里没有 TitleID / ContentID，值全空
+	fast := &Package{
+		TitleID: "", ContentID: "",
+		Title: "Some Game", Platform: "PS5", Category: "game",
+		FilePath: path, FileSize: 100,
+	}
+	if err := st.SavePackage(fast, nil); err != nil {
+		t.Fatalf("快路径更新失败: %v", err)
+	}
+
+	games, err := st.GetGames("")
+	if err != nil {
+		t.Fatalf("GetGames 失败: %v", err)
+	}
+	if len(games) != 1 {
+		t.Fatalf("应有 1 条记录，得到 %d", len(games))
+	}
+	g := games[0]
+	if g.TitleID != "PPSA09809" {
+		t.Errorf("快路径把 title_id 洗成了 %q，期望保留 PPSA09809", g.TitleID)
+	}
+	if g.ContentID != "HP0082-PPSA09809_00-OCTOPATH2" {
+		t.Errorf("快路径把 content_id 洗成了 %q", g.ContentID)
+	}
+	if g.Title != "OCTOPATH TRAVELER II" {
+		t.Errorf("快路径用不可信的文件名覆盖了真实名称: %q", g.Title)
+	}
+}
+
+// 慢路径（读到包内 param.json）必须能正常更新身份字段，不能被上面的保护挡住。
+func TestSavePackageTrustedPathUpdatesIdentity(t *testing.T) {
+	st, _ := newTestStore(t)
+	const path = "/tmp/g/untitled.pkg"
+
+	old := &Package{
+		TitleID: "", ContentID: "", Title: "untitled",
+		Platform: "PS5", Category: "game", FilePath: path, FileSize: 100,
+	}
+	if err := st.SavePackage(old, nil); err != nil {
+		t.Fatalf("首次入库失败: %v", err)
+	}
+
+	// 读到 param.json：CategoryAuthoritative=true 表示身份字段可信
+	full := &Package{
+		TitleID: "PPSA09809", ContentID: "HP0082-PPSA09809_00-OCTOPATH2",
+		Title: "OCTOPATH TRAVELER II", Platform: "PS5", Category: "game",
+		FilePath: path, FileSize: 100, CategoryAuthoritative: true,
+	}
+	if err := st.SavePackage(full, nil); err != nil {
+		t.Fatalf("慢路径更新失败: %v", err)
+	}
+
+	games, err := st.GetGames("")
+	if err != nil {
+		t.Fatalf("GetGames 失败: %v", err)
+	}
+	g := games[0]
+	if g.TitleID != "PPSA09809" || g.Title != "OCTOPATH TRAVELER II" {
+		t.Errorf("可信值没能写入: title_id=%q title=%q", g.TitleID, g.Title)
+	}
+}
+
 func TestSavePackageAndMetadata(t *testing.T) {
 	st, _ := newTestStore(t)
 

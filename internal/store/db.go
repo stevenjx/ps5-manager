@@ -482,16 +482,42 @@ func (s *Store) SavePackage(p *Package, coverData []byte) error {
 		p.Category = "game"
 	}
 
+	// 身份字段的保护标记：本次的身份字段是否来自包内 param.json。
+	//
+	// 走快路径（不读包）时 TitleID / ContentID / 真实名称都只是从文件名猜的，
+	// 而大量包的文件名里既没有 TitleID 也没有 ContentID，猜出来就是空串。
+	// 早期这里无条件覆盖，结果一次快路径扫描把库里正确的身份字段全洗掉了
+	// （线上实测 31 条 title_id、44 条 content_id 变空，OCTOPATH 的真实名字
+	// 退化成 "[OCTOPATH TRAVELER II]-[PPSA09809]"）。
+	//
+	// 用参数 ?15 传给 SQL，下面的 CASE 里用 ?15 判断。
+	trusted := 0
+	if p.CategoryAuthoritative {
+		trusted = 1
+	}
+
 	query := `
 	INSERT INTO packages (
 		title_id, content_id, title, display_name, is_ps5, platform, version, region,
 		file_path, file_size, has_cover, category, category_authoritative, version_from_param, updated_at
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 	ON CONFLICT(file_path) DO UPDATE SET
-		title_id = excluded.title_id,
-		content_id = excluded.content_id,
-		title = excluded.title,
-		display_name = CASE WHEN excluded.display_name <> '' THEN excluded.display_name ELSE packages.display_name END,
+		title_id = CASE
+			WHEN ?15 = 1 THEN excluded.title_id
+			WHEN excluded.title_id <> '' THEN excluded.title_id
+			ELSE packages.title_id END,
+		content_id = CASE
+			WHEN ?15 = 1 THEN excluded.content_id
+			WHEN excluded.content_id <> '' THEN excluded.content_id
+			ELSE packages.content_id END,
+		title = CASE
+			WHEN ?15 = 1 THEN excluded.title
+			WHEN excluded.title <> '' AND packages.title = '' THEN excluded.title
+			ELSE packages.title END,
+		display_name = CASE
+			WHEN ?15 = 1 AND excluded.display_name <> '' THEN excluded.display_name
+			WHEN excluded.display_name <> '' AND packages.display_name = '' THEN excluded.display_name
+			ELSE packages.display_name END,
 		is_ps5 = excluded.is_ps5,
 		platform = excluded.platform,
 		-- 版本号：优先用本次从 param.json 读到的权威值；否则沿用库里已有的 PARAM 版本，
@@ -527,7 +553,7 @@ func (s *Store) SavePackage(p *Package, coverData []byte) error {
 
 	_, err := s.db.Exec(query,
 		p.TitleID, p.ContentID, p.Title, p.DisplayName, isPS5Int, p.Platform, p.Version, p.Region,
-		p.FilePath, p.FileSize, hasCover, p.Category, authInt, vfpInt,
+		p.FilePath, p.FileSize, hasCover, p.Category, authInt, vfpInt, trusted,
 	)
 	return err
 }
