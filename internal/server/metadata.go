@@ -53,6 +53,7 @@ type metadataSettingsRequest struct {
 	HasheousEnabled *bool   `json:"hasheous_enabled"`
 	TitleDBEnabled  *bool   `json:"titledb_enabled"`
 	BangumiEnabled  *bool   `json:"bangumi_enabled"`
+	SteamEnabled    *bool   `json:"steam_enabled"`
 	Concurrency     *int    `json:"concurrency"`
 }
 
@@ -86,12 +87,17 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 		if v, err := h.store.GetSetting("meta_bangumi_enabled"); err == nil && v != "" {
 			bangumi = v == "1" || strings.EqualFold(v, "true")
 		}
+		steam := cfg.SteamEnabled
+		if v, err := h.store.GetSetting("meta_steam_enabled"); err == nil && v != "" {
+			steam = v == "1" || strings.EqualFold(v, "true")
+		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"enabled":          enabled,
 			"hasheous_enabled": hasheous,
 			"titledb_enabled":  titledb,
 			"bangumi_enabled":  bangumi,
+			"steam_enabled":    steam,
 			"rawg_key_mask":    meta.Mask(cfg.RAWGAPIKey),
 			"sgdb_key_mask":    meta.Mask(cfg.SteamGridDBKey),
 			"rawg_configured":  cfg.HasRAWG(),
@@ -120,6 +126,9 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 		}
 		if req.BangumiEnabled != nil {
 			_ = h.store.SetSetting("meta_bangumi_enabled", boolSetting(*req.BangumiEnabled))
+		}
+		if req.SteamEnabled != nil {
+			_ = h.store.SetSetting("meta_steam_enabled", boolSetting(*req.SteamEnabled))
 		}
 		// 密钥：留空表示不修改，避免前端回显脱敏值把密钥写坏
 		if v := strings.TrimSpace(derefString(req.RAWGAPIKey)); v != "" && !isMasked(v) {
@@ -157,6 +166,7 @@ func BuildPipeline(st *store.Store, configDir string) *meta.Pipeline {
 	readBool("meta_hasheous_enabled", &cfg.HasheousEnabled)
 	readBool("meta_titledb_enabled", &cfg.TitleDBEnabled)
 	readBool("meta_bangumi_enabled", &cfg.BangumiEnabled)
+	readBool("meta_steam_enabled", &cfg.SteamEnabled)
 
 	if v, err := st.GetSetting("meta_concurrency"); err == nil && v != "" {
 		if n, cerr := strconv.Atoi(v); cerr == nil && n > 0 {

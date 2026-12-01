@@ -245,6 +245,10 @@ func (s *bangumiSubject) toResult() *Result {
 	r := newResult()
 	r.Source = SourceBangumi
 
+	// 原始名只带在结果里给流水线用（把中文名解析成拉丁名再去 RAWG 检索），
+	// 不写 Title、也不落库——官方名仍以 RAWG 或文件解析为准。
+	r.TitleOriginal = strings.TrimSpace(s.Name)
+
 	// 中文名：优先 name_cn（简体）；若 name 本身已是中文则兜底使用
 	cn := strings.TrimSpace(s.NameCN)
 	if cn == "" && containsCJK(s.Name) {

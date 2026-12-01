@@ -318,3 +318,18 @@ func TestCleanName_StripsTrailingVersion(t *testing.T) {
 		}
 	}
 }
+
+// 文件名里带 PS 编号时要清掉，否则会被当成游戏名送去检索。
+func TestCleanName_StripsTrailingSerial(t *testing.T) {
+	cases := map[string]string{
+		"碧蓝幻想 - PPSA08680":           "碧蓝幻想",
+		"Tales of Arise - PPSA02794": "Tales of Arise",
+		"鬼武者：劍之道 - CUSA12345":        "鬼武者：劍之道",
+		"WRC9":                       "WRC9",
+	}
+	for in, want := range cases {
+		if got := CleanName(in); got != want {
+			t.Errorf("CleanName(%q) = %q，期望 %q", in, got, want)
+		}
+	}
+}

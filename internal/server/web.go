@@ -264,6 +264,7 @@ const indexHTML = `<!DOCTYPE html>
             <label class="modal-label">数据源</label>
             <label class="meta-check"><input type="checkbox" id="metaEnabled"> 启用在线刮削</label>
             <label class="meta-check"><input type="checkbox" id="metaBangumi"> Bangumi（免 Key，中文名 / 中文简介）</label>
+            <label class="meta-check"><input type="checkbox" id="metaSteam"> Steam 商店（免 Key，中文名可搜 · 游戏内截图 · 中文名转英文名）</label>
             <label class="meta-check"><input type="checkbox" id="metaTitleDB"> Switch TitleDB（免 Key，首次约 90MB）</label>
             <label class="meta-check"><input type="checkbox" id="metaHasheous"> Hasheous（免 Key，仅 PS3 哈希）</label>
           </div>
@@ -1628,6 +1629,7 @@ const indexHTML = `<!DOCTYPE html>
         const s = await r.json();
         document.getElementById('metaEnabled').checked = !!s.enabled;
         document.getElementById('metaBangumi').checked = s.bangumi_enabled !== false;
+        document.getElementById('metaSteam').checked = s.steam_enabled !== false;
         document.getElementById('metaHasheous').checked = !!s.hasheous_enabled;
         document.getElementById('metaTitleDB').checked = s.titledb_enabled !== false;
         document.getElementById('metaRAWGKey').value = '';
@@ -1645,6 +1647,7 @@ const indexHTML = `<!DOCTYPE html>
       const payload = {
         enabled: document.getElementById('metaEnabled').checked,
         bangumi_enabled: document.getElementById('metaBangumi').checked,
+        steam_enabled: document.getElementById('metaSteam').checked,
         hasheous_enabled: document.getElementById('metaHasheous').checked,
         titledb_enabled: document.getElementById('metaTitleDB').checked,
         rawg_api_key: document.getElementById('metaRAWGKey').value.trim(),

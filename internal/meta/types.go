@@ -13,6 +13,7 @@ package meta
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // Source 元数据来源标识
@@ -24,6 +25,7 @@ const (
 	SourceBangumi   Source = "bangumi"   // Bangumi 番组计划（免 Key 中文元数据）
 	SourceHasheous  Source = "hasheous"  // Hasheous 哈希匹配（免 Key）
 	SourceRAWG      Source = "rawg"      // RAWG Database API 元数据
+	SourceSteam     Source = "steam"     // Steam 商店（免 Key，中文名可搜、带游戏内截图）
 	SourceSGDB      Source = "sgdb"      // SteamGridDB 高清素材
 	SourceOverdrive Source = "overdrive" // Overdrive 本地离线元数据（config/overdrive_games）
 )
@@ -59,17 +61,20 @@ type Artwork struct {
 // Result 一次刮削的归一化结果。
 // 所有字段都是「尽力而为」，缺失即留空，由流水线逐源补齐。
 type Result struct {
-	Source      Source   `json:"source"`       // 最终主要来源（首个命中源）
-	Title       string   `json:"title"`        // 官方名称
-	NameCN      string   `json:"name_cn"`      // 中文译名（本地 gamelist / 中文 TitleDB）
-	Summary     string   `json:"summary"`      // 游戏简介
-	ReleaseDate string   `json:"release_date"` // YYYY-MM-DD
-	Developer   string   `json:"developer"`    // 开发商
-	Publisher   string   `json:"publisher"`    // 发行商
-	Genres      []string `json:"genres"`       // 类型
-	Rating      float64  `json:"rating"`       // 评分（统一换算为 0-100）
-	RAWGID      int64    `json:"rawg_id"`      // RAWG 游戏 ID
-	Artwork     Artwork  `json:"artwork"`
+	Source Source `json:"source"`  // 最终主要来源（首个命中源）
+	Title  string `json:"title"`   // 官方名称
+	NameCN string `json:"name_cn"` // 中文译名（本地 gamelist / 中文 TitleDB）
+	// TitleOriginal 源的原始名（如 Bangumi 的 name）。不落库，只用于在
+	// 同一次刮削里把中文名解析成拉丁名，再交给 RAWG 检索。
+	TitleOriginal string   `json:"title_original,omitempty"`
+	Summary       string   `json:"summary"`      // 游戏简介
+	ReleaseDate   string   `json:"release_date"` // YYYY-MM-DD
+	Developer     string   `json:"developer"`    // 开发商
+	Publisher     string   `json:"publisher"`    // 发行商
+	Genres        []string `json:"genres"`       // 类型
+	Rating        float64  `json:"rating"`       // 评分（统一换算为 0-100）
+	RAWGID        int64    `json:"rawg_id"`      // RAWG 游戏 ID
+	Artwork       Artwork  `json:"artwork"`
 
 	// Sources 记录每个字段最终由哪个源提供，便于在 UI 上说明数据出处
 	Sources map[string]Source `json:"sources"`
@@ -153,6 +158,41 @@ var nonAlnumRe = regexp.MustCompile(`[^a-z0-9]+`)
 
 // normalizeName 归一化名称用于比较（小写、去标点、压空白）。
 // 注意：该函数会剔除非 ASCII 字符，中文名请用 ToSimplified / bangumi 的专用比较。
+// hasCJK 判断名称里是否含中日韩文字。
+func hasCJK(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
+			unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// latinPart 从「鬼武者 Way of the Sword」这类混排名称里取出拉丁片段。
+//
+// 太短或只有一个词的片段一律丢弃（「ORIGINS」「5」这类是噪声，
+// 拿它们去搜只会搜到别的游戏）。
+func latinPart(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r) ||
+			r == ' ' || r == ':' || r == '-' || r == '\'' || r == '&' || r == '.') {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteRune(' ')
+	}
+	candidate := strings.Join(strings.Fields(b.String()), " ")
+	if candidate == "" {
+		return ""
+	}
+	if len(strings.Fields(candidate)) < 2 && len(candidate) < 8 {
+		return ""
+	}
+	return candidate
+}
+
 func normalizeName(s string) string {
 	s = strings.ToLower(s)
 	s = nonAlnumRe.ReplaceAllString(s, " ")

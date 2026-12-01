@@ -52,6 +52,13 @@ type Config struct {
 	// BangumiURL Bangumi API 基址（可覆盖，便于自建或测试）
 	BangumiURL string
 
+	// SteamEnabled 是否启用 Steam 商店数据源（免 Key）。
+	// 它解决两件事：中文名游戏能搜到简介与游戏内截图；
+	// 以及把中文名解析成英文名，再交给 RAWG 匹配。
+	SteamEnabled bool
+	// SteamURL Steam 商店基址（可覆盖，便于测试）
+	SteamURL string
+
 	// OverdriveDir 本地离线元数据根目录（其下的 overdrive_games/ 存放 {TitleID}.json）。
 	// 这是整条链路里最快的一环：纯本地文件读取，零网络、零延迟、免 Key。
 	OverdriveDir string
@@ -73,9 +80,11 @@ func DefaultConfig() Config {
 		HasheousEnabled:   true,
 		TitleDBEnabled:    true,
 		BangumiEnabled:    true,
+		SteamEnabled:      true,
 		HasheousURL:       DefaultHasheousURL,
 		RAWGURL:           DefaultRAWGURL,
 		BangumiURL:        DefaultBangumiURL,
+		SteamURL:          DefaultSteamURL,
 		SwitchTitleDBURLs: []string{DefaultSwitchTitleDBURL},
 		Concurrency:       4,
 		Timeout:           20 * time.Second,
@@ -96,6 +105,7 @@ func ConfigFromEnv() Config {
 	c.HasheousEnabled = envBool("HASHEOUS_API_ENABLED", c.HasheousEnabled)
 	c.TitleDBEnabled = envBool("SWITCH_TITLEDB_ENABLED", c.TitleDBEnabled)
 	c.BangumiEnabled = envBool("BANGUMI_ENABLED", c.BangumiEnabled)
+	c.SteamEnabled = envBool("STEAM_ENABLED", c.SteamEnabled)
 
 	if v := strings.TrimSpace(os.Getenv("BANGUMI_API_URL")); v != "" {
 		c.BangumiURL = strings.TrimRight(v, "/")
@@ -105,6 +115,9 @@ func ConfigFromEnv() Config {
 	}
 	if v := strings.TrimSpace(os.Getenv("RAWG_API_URL")); v != "" {
 		c.RAWGURL = strings.TrimRight(v, "/")
+	}
+	if v := strings.TrimSpace(os.Getenv("STEAM_API_URL")); v != "" {
+		c.SteamURL = strings.TrimRight(v, "/")
 	}
 	if v := envList("SWITCH_TITLEDB_URLS"); len(v) > 0 {
 		c.SwitchTitleDBURLs = v

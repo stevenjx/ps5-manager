@@ -30,6 +30,7 @@ type Pipeline struct {
 	bangumi  *BangumiClient
 	hasheous *HasheousClient
 	rawg     *RAWGClient
+	steam    *SteamClient
 	sgdb     *SGDBClient
 }
 
@@ -42,6 +43,7 @@ func NewPipeline(cfg Config, cacheDir string) *Pipeline {
 		bangumi:  NewBangumiClient(cfg),
 		hasheous: NewHasheousClient(cfg),
 		rawg:     NewRAWGClient(cfg),
+		steam:    NewSteamClient(cfg),
 		sgdb:     NewSGDBClient(cfg),
 	}
 }
@@ -55,7 +57,7 @@ func (p *Pipeline) OnlineEnabled() bool {
 		return false
 	}
 	return p.rawg.Enabled() || p.sgdb.Enabled() || p.bangumi.Enabled() ||
-		p.hasheous.Enabled() || len(p.cfg.SwitchTitleDBURLs) > 0
+		p.steam.Enabled() || p.hasheous.Enabled() || len(p.cfg.SwitchTitleDBURLs) > 0
 }
 
 // Scrape 对单个目标执行完整回退流水线。
@@ -145,7 +147,13 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 	}
 
 	// ---- 5) RAWG 官方元数据（英文兜底）----
+	//
+	// RAWG 只认拉丁文标题：库里「匹诺曹的谎言」「鬼武者：劍之道」这类纯中文名
+	// 直接拿去做关键词，返回的全是无关条目。所以先联网把中文名解析成英文名
+	// （Bangumi 的原始名 → Steam 商店的英文名），再交给 RAWG。
+	var latinName string
 	if p.rawg.Enabled() {
+		latinName = p.resolveLatinName(ctx, t, out, bg, &errs)
 		var rg *Result
 		var err error
 		if t.ProviderID > 0 {
@@ -155,13 +163,25 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 			}
 		}
 		if rg == nil {
-			rg, err = p.rawg.Search(ctx, searchName(out, t), t.Platform)
+			rg, err = p.rawg.Search(ctx, latinName, t.Platform)
 			if err != nil {
 				errs = append(errs, err)
 			}
 		}
 		if rg != nil {
 			out.Merge(rg)
+		}
+	}
+
+	// ---- 5.5) Steam 商店补简介与游戏内截图 ----
+	//
+	// 排在 RAWG 之后：中文名游戏 RAWG 命中不了，这里按同一套关键词再试一次。
+	// 只在「还缺简介或还缺截图」时才请求，避免每次都多打两个接口。
+	if p.steam.Enabled() && (out.Summary == "" || len(out.Artwork.Screenshots) == 0) {
+		if st, err := p.steam.Lookup(ctx, latinName); err != nil {
+			errs = append(errs, err)
+		} else if st != nil {
+			out.Merge(st)
 		}
 	}
 
@@ -223,7 +243,54 @@ func bangumiKeywords(t Target, out *Result) []string {
 // 字母的那个名字（通常是文件名里的原名或官方英文名）。
 func searchName(out *Result, t Target) string {
 	for _, s := range []string{out.Title, t.GameName, out.NameCN} {
-		if s = strings.TrimSpace(s); s != "" && normalizeName(s) != "" {
+		if s = strings.TrimSpace(s); s != "" && normalizeName(s) != "" && !hasCJK(s) {
+			return s
+		}
+	}
+	return ""
+}
+
+// resolveLatinName 为一个可能是中文的标题解析出可检索的拉丁名。
+//
+// RAWG 的检索只认拉丁文：把「匹诺曹的谎言」原样送去，返回的是完全无关的条目
+// （再被 nameMatches 全部拒掉）。所以按代价从低到高试：
+//  1. 已经能用的拉丁名（文件解析出的英文名等）——直接返回，零请求
+//  2. Bangumi 原始名里的拉丁片段（「鬼武者 Way of the Sword」→ Way of the Sword）
+//  3. Steam 商店：中文关键词 → App → l=english 的官方英文名
+//
+	// 全都失败时返回原中文名，让调用方自己决定要不要试。
+func (p *Pipeline) resolveLatinName(ctx context.Context, t Target, out, bg *Result, errs *[]error) string {
+	if latin := searchName(out, t); latin != "" {
+		return latin
+	}
+	raw := rawName(out, t)
+	if raw == "" {
+		return ""
+	}
+	// 解析结果打一行日志：中文名换成英文名这一步最难排查，
+	// 出错时（比如把别的游戏当成自己）全靠这行定位。
+	resolved := ""
+	if bg != nil {
+		resolved = latinPart(bg.TitleOriginal)
+	}
+	if resolved == "" && p.steam.Enabled() {
+		en, err := p.steam.EnglishName(ctx, raw)
+		if err != nil {
+			*errs = append(*errs, err)
+		}
+		resolved = strings.TrimSpace(en)
+	}
+	if resolved == "" {
+		return raw
+	}
+	log.Printf("[Meta] 中文名解析: %q -> %q", raw, resolved)
+	return resolved
+}
+
+// rawName 取标题里第一个非空的名字，不论语言（中文也要，Steam 能搜）。
+func rawName(out *Result, t Target) string {
+	for _, s := range []string{out.Title, t.GameName, out.NameCN} {
+		if s = strings.TrimSpace(s); s != "" {
 			return s
 		}
 	}

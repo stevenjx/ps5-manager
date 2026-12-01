@@ -181,6 +181,10 @@ var (
 	// VERSION_TAG_REGEX
 	versionTagRe = regexp.MustCompile(`(?i)^(?:version|ver|v)(?:[\s._-](.*)|([.\d].*))$`)
 
+	// trailingSerialRe 匹配名字末尾的 PS 编号（「碧蓝幻想 - PPSA08680」）。
+	// 文件名里带编号很常见，留着会被当成名字的一部分送去搜索。
+	trailingSerialRe = regexp.MustCompile(`(?i)\s*[-–—_]?\s*(?:PPSA|CUSA|PCAS|PCSB|PCJS|BLES|BLUS|BLJM|BLJS|BCES|BCUS|NPEB|NPHB|NPUB|NPJB|ULES|ULUS|ULJM|NPJH)\d{5}\s*$`)
+
 	// trailingVersionRe 匹配名字末尾的「- v1.18.0」这类版本后缀。
 	// 要求带 v 前缀，避免把「- 2048」这种真实副标题吃掉。
 	trailingVersionRe = regexp.MustCompile(`(?i)\s*[-–—]\s*v\d+(?:\.\d+)*\s*$`)
@@ -494,6 +498,7 @@ func hasLetter(s string) bool {
 // 但留着它会让 RAWG / Bangumi 的检索整条落空（搜到的是带版本号的字符串）。
 func CleanName(s string) string {
 	s = genericTagRe.ReplaceAllString(s, " ")
+	s = trailingSerialRe.ReplaceAllString(s, "")
 	s = trailingVersionRe.ReplaceAllString(s, "")
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.Trim(s, " -_·.")
