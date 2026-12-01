@@ -73,8 +73,6 @@ func TestOverdriveManifestOnlyPS5AndPS4(t *testing.T) {
 
 	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00001", Title: "PS5 Game", Platform: "PS5", Category: "game"})
 	seedPkg(t, st, dir, store.Package{TitleID: "CUSA00002", Title: "PS4 Game", Platform: "PS4", Category: "game"})
-	seedPkg(t, st, dir, store.Package{TitleID: "BLES00003", Title: "PS3 Game", Platform: "PS3", Category: "game"})
-	seedPkg(t, st, dir, store.Package{TitleID: "0100000000000001", Title: "Switch Game", Platform: "SWITCH", Category: "game"})
 	// DLC 不应出现在 manifest（manifest 只列本体）
 	seedPkg(t, st, dir, store.Package{TitleID: "PPSA00001", Title: "PS5 DLC", Platform: "PS5", Category: "dlc"})
 	// 补丁同理
@@ -99,9 +97,7 @@ func TestOverdriveManifestOnlyPS5AndPS4(t *testing.T) {
 		if g.Platform != "PS5" && g.Platform != "PS4" {
 			t.Errorf("出现了不该暴露的平台: %s (%s)", g.Platform, g.ID)
 		}
-		if g.ID == "BLES00003" || strings.HasPrefix(g.ID, "0100") {
-			t.Errorf("PS3 / Switch 不应出现在 manifest: %s", g.ID)
-		}
+
 	}
 
 	// PS5 那条应带上补丁与 DLC 标记
@@ -160,19 +156,11 @@ func TestOverdriveReleasesOrderAndPlatform(t *testing.T) {
 	}
 }
 
-func TestOverdriveReleasesRejectsNonPS(t *testing.T) {
-	h, st := newOverdriveTestServer(t)
-	dir := t.TempDir()
-	seedPkg(t, st, dir, store.Package{TitleID: "BLES00003", Title: "PS3 Game", Platform: "PS3", Category: "game"})
-
-	rec := httptest.NewRecorder()
-	h.handleOverdriveReleases(rec, httptest.NewRequest(http.MethodGet, "/api/overdrive/releases/BLES00003", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("PS3 应返回 404，实际 %d", rec.Code)
-	}
+func TestOverdriveReleasesUnknownTitleID(t *testing.T) {
+	h, _ := newOverdriveTestServer(t)
 
 	// 不存在的 TitleID
-	rec = httptest.NewRecorder()
+	rec := httptest.NewRecorder()
 	h.handleOverdriveReleases(rec, httptest.NewRequest(http.MethodGet, "/api/overdrive/releases/NOPE00000", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("未知 TitleID 应返回 404，实际 %d", rec.Code)

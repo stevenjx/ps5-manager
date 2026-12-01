@@ -50,8 +50,6 @@ type metadataSettingsRequest struct {
 	Enabled         *bool   `json:"enabled"`
 	RAWGAPIKey      *string `json:"rawg_api_key"`
 	SteamGridDBKey  *string `json:"sgdb_api_key"`
-	HasheousEnabled *bool   `json:"hasheous_enabled"`
-	TitleDBEnabled  *bool   `json:"titledb_enabled"`
 	BangumiEnabled  *bool   `json:"bangumi_enabled"`
 	SteamEnabled    *bool   `json:"steam_enabled"`
 	Concurrency     *int    `json:"concurrency"`
@@ -75,14 +73,6 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 		if v, err := h.store.GetSetting("meta_enabled"); err == nil && v != "" {
 			enabled = v == "1" || strings.EqualFold(v, "true")
 		}
-		hasheous := cfg.HasheousEnabled
-		if v, err := h.store.GetSetting("meta_hasheous_enabled"); err == nil && v != "" {
-			hasheous = v == "1" || strings.EqualFold(v, "true")
-		}
-		titledb := cfg.TitleDBEnabled
-		if v, err := h.store.GetSetting("meta_titledb_enabled"); err == nil && v != "" {
-			titledb = v == "1" || strings.EqualFold(v, "true")
-		}
 		bangumi := cfg.BangumiEnabled
 		if v, err := h.store.GetSetting("meta_bangumi_enabled"); err == nil && v != "" {
 			bangumi = v == "1" || strings.EqualFold(v, "true")
@@ -94,17 +84,15 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"enabled":          enabled,
-			"hasheous_enabled": hasheous,
-			"titledb_enabled":  titledb,
 			"bangumi_enabled":  bangumi,
 			"steam_enabled":    steam,
 			"rawg_key_mask":    meta.Mask(cfg.RAWGAPIKey),
 			"sgdb_key_mask":    meta.Mask(cfg.SteamGridDBKey),
 			"rawg_configured":  cfg.HasRAWG(),
 			"sgdb_configured":  cfg.HasSGDB(),
-			"chinese_sources":  []string{"gamelist", "titledb", "bangumi"},
+			"chinese_sources":  []string{"gamelist", "bangumi"},
 			"concurrency":      cfg.Concurrency,
-			"hash_platforms":   []string{"ps3"},
+			"platforms":        []string{"ps4", "ps5"},
 		})
 		return
 
@@ -117,12 +105,6 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 
 		if req.Enabled != nil {
 			_ = h.store.SetSetting("meta_enabled", boolSetting(*req.Enabled))
-		}
-		if req.HasheousEnabled != nil {
-			_ = h.store.SetSetting("meta_hasheous_enabled", boolSetting(*req.HasheousEnabled))
-		}
-		if req.TitleDBEnabled != nil {
-			_ = h.store.SetSetting("meta_titledb_enabled", boolSetting(*req.TitleDBEnabled))
 		}
 		if req.BangumiEnabled != nil {
 			_ = h.store.SetSetting("meta_bangumi_enabled", boolSetting(*req.BangumiEnabled))
@@ -153,7 +135,7 @@ func (h *ServerHandler) handleMetadataSettings(w http.ResponseWriter, r *http.Re
 // BuildPipeline 依据环境变量与数据库设置组装元数据流水线。
 //
 // 优先级：环境变量（部署期）> settings 表（界面配置）> 内置默认值。
-// configDir 用于解析 TitleDB 等大文件的落盘缓存目录。
+// configDir 用于解析缓存目录等运行期路径。
 func BuildPipeline(st *store.Store, configDir string) *meta.Pipeline {
 	cfg := meta.ConfigFromEnv().Resolve(st)
 
@@ -163,8 +145,6 @@ func BuildPipeline(st *store.Store, configDir string) *meta.Pipeline {
 		}
 	}
 	readBool("meta_enabled", &cfg.Enabled)
-	readBool("meta_hasheous_enabled", &cfg.HasheousEnabled)
-	readBool("meta_titledb_enabled", &cfg.TitleDBEnabled)
 	readBool("meta_bangumi_enabled", &cfg.BangumiEnabled)
 	readBool("meta_steam_enabled", &cfg.SteamEnabled)
 
@@ -178,7 +158,7 @@ func BuildPipeline(st *store.Store, configDir string) *meta.Pipeline {
 	// 优先级最高（见 Pipeline.Scrape 第 0 步），命中即短路，不发任何网络请求。
 	cfg.OverdriveDir = configDir
 
-	return meta.NewPipeline(cfg, cfg.CacheDirFor(configDir))
+	return meta.NewPipeline(cfg)
 }
 
 // rebuildPipeline 依据最新设置重建流水线（使界面修改立即生效，无需重启）

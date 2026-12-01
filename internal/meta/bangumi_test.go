@@ -262,9 +262,9 @@ func TestNormalizeCJKName_KeepsChinese(t *testing.T) {
 }
 
 func TestPipeline_ChineseSourceOrder(t *testing.T) {
-	// 中文源（gamelist / titledb / bangumi）必须排在 RAWG 之前：
+	// 中文源（gamelist / bangumi）必须排在 RAWG 之前：
 	// 有中文简介时不得被 RAWG 的英文简介顶替。
-	p := NewPipeline(DefaultConfig(), t.TempDir())
+	p := NewPipeline(DefaultConfig())
 
 	prio, ok := p.Status()["priority"].([]string)
 	if !ok {
@@ -274,22 +274,18 @@ func TestPipeline_ChineseSourceOrder(t *testing.T) {
 	for i, name := range prio {
 		idx[name] = i
 	}
-	for _, name := range []string{"gamelist", "titledb", "bangumi", "rawg", "sgdb"} {
+	for _, name := range []string{"gamelist", "bangumi", "rawg", "steam", "sgdb"} {
 		if _, ok := idx[name]; !ok {
 			t.Fatalf("priority 缺少 %q，实际为 %v", name, prio)
 		}
 	}
-	for _, name := range []string{"gamelist", "bangumi", "titledb"} {
+	for _, name := range []string{"gamelist", "bangumi"} {
 		if idx[name] > idx["rawg"] {
 			t.Errorf("中文源 %s 应排在 rawg 之前，实际顺序 %v", name, prio)
 		}
 	}
 	if idx["gamelist"] > idx["bangumi"] {
 		t.Errorf("gamelist 应优先于 bangumi，实际顺序 %v", prio)
-	}
-	// Bangumi 必须在 TitleDB 之前，否则英文简介会挡住中文简介
-	if idx["bangumi"] > idx["titledb"] {
-		t.Errorf("bangumi 应优先于 titledb（中文优先），实际顺序 %v", prio)
 	}
 }
 

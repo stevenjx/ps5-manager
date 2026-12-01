@@ -1,8 +1,8 @@
 // Package naming 实现「目录与命名规范」的解析与规范化。
 //
 // 取值口径与 RomM 官方 schema 完全对齐（不做任何猜测）：
-//   - 平台 slug：ps3 / ps4 / ps5 / switch
-//     （backend/utils/platform_slugs.py -> UPS.PS3 / PS4 / PS5 / SWITCH）
+//   - 平台 slug：ps4 / ps5
+//     （本工具只管理 PlayStation 4 / 5 两个平台）
 //   - 地区码：backend/handler/filesystem/base_handler.py -> REGIONS
 //     / REGION_NAME_TO_PROVIDER_SHORTCODE
 //   - 语言码：backend/handler/filesystem/base_handler.py -> LANGUAGES
@@ -35,12 +35,10 @@ import (
 	"unicode"
 )
 
-// 平台 slug（与 RomM 标准 slug 一致）
+// 平台 slug
 const (
-	PlatformPS3    = "ps3"
-	PlatformPS4    = "ps4"
-	PlatformPS5    = "ps5"
-	PlatformSwitch = "switch"
+	PlatformPS4 = "ps4"
+	PlatformPS5 = "ps5"
 )
 
 // 分类常量
@@ -80,10 +78,8 @@ var CategoryDirs = map[string]string{
 
 // platformAliases 库内目录名（小写、已去空格）-> 平台 slug
 var platformAliases = map[string]string{
-	"ps3": PlatformPS3, "playstation3": PlatformPS3,
 	"ps4": PlatformPS4, "playstation4": PlatformPS4,
 	"ps5": PlatformPS5, "playstation5": PlatformPS5,
-	"switch": PlatformSwitch, "nintendoswitch": PlatformSwitch, "ns": PlatformSwitch,
 }
 
 // regionShortcodesExact 步骤 1：精确大小写匹配的地区码。
@@ -183,7 +179,7 @@ var (
 
 	// trailingSerialRe 匹配名字末尾的 PS 编号（「碧蓝幻想 - PPSA08680」）。
 	// 文件名里带编号很常见，留着会被当成名字的一部分送去搜索。
-	trailingSerialRe = regexp.MustCompile(`(?i)\s*[-–—_]?\s*(?:PPSA|CUSA|PCAS|PCSB|PCJS|BLES|BLUS|BLJM|BLJS|BCES|BCUS|NPEB|NPHB|NPUB|NPJB|ULES|ULUS|ULJM|NPJH)\d{5}\s*$`)
+	trailingSerialRe = regexp.MustCompile(`(?i)\s*[-–—_]?\s*(?:PPSA|CUSA|PCAS|PCSB|PCJS)\d{5}\s*$`)
 
 	// trailingVersionRe 匹配名字末尾的「- v1.18.0」这类版本后缀。
 	// 要求带 v 前缀，避免把「- 2048」这种真实副标题吃掉。
@@ -196,11 +192,9 @@ var (
 	translationTagRe = regexp.MustCompile(`(?i)^(?:t(?:(-)|\+)([a-z]{2,3})(.*)|t[\s_-]+([a-z]{2,3}).*|tr(?:[\s_-]+([a-z]{2,3}))?|translat(?:ed|ion))$`)
 	// 内联 provider 标签：rawg-1234
 	providerTagRe = regexp.MustCompile(`^([a-z]+)-(\d+)$`)
-	// Switch TitleID：16 位十六进制（RomM utils/switch.py TITLE_ID_BRACKET_REGEX）
-	switchTitleIDRe = regexp.MustCompile(`\[([0-9A-Fa-f]{16})\]`)
-	// PS3 Title ID / 序列号：4 位大写字母 + 5 位数字（如 BLES00932 / NPUB30123）。
-	// 这是 PS3 标题库通用格式，因此无需依赖前缀白名单。
-	ps3SerialRe = regexp.MustCompile(`\b([A-Z]{4}\d{5})\b`)
+	// PS 序列号：4 位前缀 + 5 位数字（PPSA01234 / CUSA12345）。
+	// 只认 PS4 / PS5 实际使用的前缀，避免把普通单词误判成编号。
+	psSerialRe = regexp.MustCompile(`\b((?:PPSA|CUSA|PCAS|PCSB|PCJS)\d{5})\b`)
 )
 
 // Tag 一个文件名标签
@@ -219,8 +213,7 @@ type Parsed struct {
 	Revision      string   // 修订号（如 "v1"）
 	ProviderTag   string   // 内联 provider 名（如 "rawg"）
 	ProviderID    string   // 内联 provider ID（如 "1234"）
-	SwitchTitleID string   // Switch 16 位 TitleID（大写）
-	PSSerial      string   // PS3 Title ID / 序列号（如 BLES00932）
+	PSSerial      string   // PS 序列号（如 PPSA01234 / CUSA12345）
 	Tags          []Tag    // 全部标签
 }
 
@@ -237,12 +230,8 @@ func ParseFileName(name string) Parsed {
 	var p Parsed
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
 
-	if m := switchTitleIDRe.FindStringSubmatch(stem); len(m) == 2 {
-		p.SwitchTitleID = strings.ToUpper(m[1])
-	}
-
-	// PS3 序列号（Redump / PSN 命名的常见写法）
-	if m := ps3SerialRe.FindStringSubmatch(stem); len(m) == 2 {
+	// PS 序列号（PPSA / CUSA 等，PS4 / PS5 的 TitleID 前缀）
+	if m := psSerialRe.FindStringSubmatch(stem); len(m) == 2 {
 		p.PSSerial = m[1]
 	}
 
@@ -429,9 +418,6 @@ func ParsePath(path string) Parsed {
 		fromDir := ParseFileName(parent)
 		fromFile.Regions = appendUnique(fromFile.Regions, fromDir.Regions...)
 		fromFile.Languages = appendUnique(fromFile.Languages, fromDir.Languages...)
-		if fromFile.SwitchTitleID == "" {
-			fromFile.SwitchTitleID = fromDir.SwitchTitleID
-		}
 		if fromFile.PSSerial == "" {
 			fromFile.PSSerial = fromDir.PSSerial
 		}
@@ -471,8 +457,8 @@ func isUninformativeName(s string) bool {
 	}
 	switch t {
 	case "dlc", "dlcs", "update", "updates", "patch", "patches",
-		"switch", "ns", "nsp", "xci", "nsz", "games", "game", "rom", "roms",
-		"disc", "disk", "cd", "dvd", "ps3", "ps4", "ps5":
+		"games", "game", "rom", "roms",
+		"disc", "disk", "cd", "dvd", "ps4", "ps5":
 		return true
 	}
 	return false

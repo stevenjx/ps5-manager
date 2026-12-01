@@ -92,13 +92,12 @@ func main() {
 	handler.SetPipeline(pipeline)
 	{
 		pc := pipeline.Config()
-		log.Printf("[Meta] 元数据刮削: enabled=%v bangumi=%v titledb=%v rawg=%v steamgriddb=%v hasheous=%v",
-			pc.Enabled, pc.BangumiEnabled, pc.TitleDBEnabled, pc.HasRAWG(), pc.HasSGDB(),
-			pc.HasheousEnabled)
+		log.Printf("[Meta] 元数据刮削: enabled=%v bangumi=%v steam=%v rawg=%v steamgriddb=%v",
+			pc.Enabled, pc.BangumiEnabled, pc.SteamEnabled, pc.HasRAWG(), pc.HasSGDB())
 		if !pc.HasRAWG() && !pc.HasSGDB() {
-			log.Printf("[Meta] 未配置 RAWG / SteamGridDB 凭证；中文名与中文简介由免 Key 数据源提供（gamelist.xml / Bangumi / Switch TitleDB）")
+			log.Printf("[Meta] 未配置 RAWG / SteamGridDB 凭证；中文名与中文简介由免 Key 数据源提供（gamelist.xml / Bangumi / Steam）")
 		} else if !pc.HasRAWG() {
-			log.Printf("[Meta] 未配置 RAWG 凭证；中文名与中文简介由免 Key 数据源提供（gamelist.xml / Bangumi / Switch TitleDB）")
+			log.Printf("[Meta] 未配置 RAWG 凭证；中文名与中文简介由免 Key 数据源提供（gamelist.xml / Bangumi / Steam）")
 		}
 	}
 
@@ -137,7 +136,7 @@ func main() {
 		Handler: server.CORS(server.ObservePresence(reg, mux)),
 	}
 
-	log.Printf("[Dirs] 扫描目录: %v（环境变量 PS5_DIR/PS4_DIR/PS3_DIR/SWITCH_DIR 优先）",
+	log.Printf("[Dirs] 扫描目录: %v（环境变量 PS5_DIR/PS4_DIR 优先）",
 		st.GetScanDirs(*gamesDir))
 
 	go func() {

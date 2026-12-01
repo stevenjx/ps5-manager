@@ -43,7 +43,6 @@ html, body { margin: 0; padding: 0; }
   --border-strong: rgba(255, 255, 255, 0.20);
 
   /* 品牌色 */
-  --switch-red: #e60012;
 
   /* 圆角 */
   --r-sm: 6px;
@@ -327,46 +326,6 @@ h1, h2, h3, h4, p { margin: 0; }
   object-position: center center;
 }
 
-/* ============== Switch 卡片 ============== */
-/* Switch 的图片来源有三种：2:3 竖版封面、16:9 官方横幅、1:1 方形图标。
-   模糊背景统一铺底；前景图按实际宽高（由 JS 打上的 is-square / is-landscape）决定
-   是裁切铺满还是完整居中，避免横幅被压扁或图标被裁掉。 */
-.icon-container.is-switch {
-  background: #0b0e14;
-}
-.icon-container.is-switch::before {
-  content: '';
-  position: absolute;
-  inset: -12%;
-  background-image: var(--card-bg, none);
-  background-size: cover;
-  background-position: center center;
-  filter: blur(26px) brightness(0.5) saturate(1.25);
-  z-index: 0;
-  pointer-events: none;
-}
-.icon-container.is-switch img {
-  position: relative;
-  z-index: 1;
-  /* 2:3 竖版封面用 cover 铺满 */
-  object-fit: cover;
-  object-position: center 38%;
-}
-/* 16:9 官方横幅：完整显示，避免裁掉 60% 画面（上下由模糊背景补足） */
-.icon-container.is-switch img.is-landscape {
-  object-fit: contain;
-  object-position: center center;
-}
-.icon-container.is-switch img.is-square {
-  object-fit: contain;
-  object-position: center center;
-}
-/* 图标模式下 Switch 一律完整显示方形图标 */
-.game-grid.mode-icon .icon-container.is-switch img {
-  object-fit: contain;
-  object-position: center center;
-}
-
 /* ============== 卡片 ============== */
 .ps-card {
   background: var(--bg-card);
@@ -448,7 +407,6 @@ h1, h2, h3, h4, p { margin: 0; }
 }
 .badge-ps5 { background: #fff; color: #000; font-weight: 900; }
 .badge-ps4 { background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.2); }
-.badge-switch { background: var(--switch-red); color: #fff; }
 
 .title-id {
   font-size: 11px;
@@ -955,7 +913,6 @@ h1, h2, h3, h4, p { margin: 0; }
  * ================================================================= */
 
 /* ---------- 卡片：平台徽标与元信息 ---------- */
-.badge-ps3 { background: rgba(255, 255, 255, 0.10); color: #cbd5e1; border-color: rgba(255, 255, 255, 0.18); }
 
 .card-title { cursor: pointer; }
 .card-title:hover { color: var(--text-blue); }

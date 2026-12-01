@@ -1,13 +1,11 @@
-// Package meta 实现多平台元数据刮削：按「首个匹配成功即采用」的回退流水线，
-// 依次尝试 本地 gamelist.xml（中文）→ Switch TitleDB → 哈希匹配（Hasheous）
-// → RAWG（官方英文兜底）→ SteamGridDB（高清素材补齐）。
+// Package meta 实现 PS4 / PS5 元数据刮削：按「首个匹配成功即采用」的回退流水线，
+// 依次尝试 本地 gamelist.xml（中文）→ Bangumi（中文）→ RAWG（英文）
+// → Steam 商店 → SteamGridDB（高清素材补齐）。
 //
 // 所有外部接口的 URL、路径、参数与字段名均来自各服务的官方规范，未做猜测：
 //   - RAWG      : https://api.rawg.io/docs（games 字段见 rawg.go 注释）
 //   - SteamGridDB: https://www.steamgriddb.com/static/openapi.yml
-//   - Hasheous  : RomM backend/handler/metadata/hasheous_handler.py -> /Lookup/ByHash
-//   - TitleDB   : RomM backend/tasks/scheduled/update_switch_titledb.py
-//     （数据源 https://github.com/blawar/titledb）
+//   - Steam     : store.steampowered.com/api（见 steam.go 注释）
 package meta
 
 import (
@@ -21,9 +19,7 @@ type Source string
 
 const (
 	SourceGamelist  Source = "gamelist"  // 本地 gamelist.xml（中文优先）
-	SourceTitleDB   Source = "titledb"   // Switch TitleDB（官方 eShop 数据）
 	SourceBangumi   Source = "bangumi"   // Bangumi 番组计划（免 Key 中文元数据）
-	SourceHasheous  Source = "hasheous"  // Hasheous 哈希匹配（免 Key）
 	SourceRAWG      Source = "rawg"      // RAWG Database API 元数据
 	SourceSteam     Source = "steam"     // Steam 商店（免 Key，中文名可搜、带游戏内截图）
 	SourceSGDB      Source = "sgdb"      // SteamGridDB 高清素材
@@ -63,7 +59,7 @@ type Artwork struct {
 type Result struct {
 	Source Source `json:"source"`  // 最终主要来源（首个命中源）
 	Title  string `json:"title"`   // 官方名称
-	NameCN string `json:"name_cn"` // 中文译名（本地 gamelist / 中文 TitleDB）
+	NameCN string `json:"name_cn"` // 中文译名（本地 gamelist / Bangumi）
 	// TitleOriginal 源的原始名（如 Bangumi 的 name）。不落库，只用于在
 	// 同一次刮削里把中文名解析成拉丁名，再交给 RAWG 检索。
 	TitleOriginal string   `json:"title_original,omitempty"`
@@ -232,13 +228,13 @@ func nameMatches(want, got string) bool {
 	return tokenOverlap(want, got) >= tokenOverlapMin
 }
 
-// ---------- 目标平台与哈希策略 ----------
+// ---------- 目标平台 ----------
 
 // Target 一个待刮削目标（由 scanner 组装）
 type Target struct {
-	// Platform 平台 slug：ps3 / ps4 / ps5 / switch
+	// Platform 平台 slug：ps4 / ps5
 	Platform string
-	// TitleID PS 平台的 TitleID / ContentID 前缀，或 Switch 的 16 位 TitleID
+	// TitleID PS 平台的 TitleID / ContentID 前缀
 	TitleID string
 	// FilePath 本地文件路径
 	FilePath string
@@ -246,19 +242,4 @@ type Target struct {
 	GameName string
 	// ProviderID 内联 (rawg-xxxx) 标签提供的 ID；0 表示无
 	ProviderID int64
-}
-
-// hashAllowedPlatforms 允许执行全文件哈希的平台白名单。
-//
-// 严格约束：PS4 / PS5 的 PKG 体积巨大，**严禁**做全文件哈希；
-// Switch 的 NSP/XCI 同理（RomM 5.4.0 的 NON_HASHABLE_PLATFORMS 也包含它们）。
-// 因此这里只允许 PS3（标准 Redump 镜像），其余平台一律走
-// 「规范化文件名 + (rawg-xxxx) 语义化标签」纯文件名匹配。
-var hashAllowedPlatforms = map[string]bool{
-	"ps3": true,
-}
-
-// HashingAllowed 判断该平台是否允许计算文件哈希用于匹配
-func HashingAllowed(platform string) bool {
-	return hashAllowedPlatforms[strings.ToLower(strings.TrimSpace(platform))]
 }

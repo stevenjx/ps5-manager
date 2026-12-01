@@ -8,11 +8,8 @@ import (
 	"time"
 )
 
-// 默认外部服务地址（与 RomM 官方默认值一致）
+// 默认外部服务地址
 const (
-	DefaultHasheousURL = "https://hasheous.org/api/v1"
-	// DefaultSwitchTitleDBURL 来自 RomM backend/tasks/scheduled/update_switch_titledb.py
-	DefaultSwitchTitleDBURL = "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json"
 	// DefaultBangumiURL 番组计划（bgm.tv）官方 API，免 Key，提供中文简介
 	DefaultBangumiURL = "https://api.bgm.tv"
 )
@@ -32,17 +29,6 @@ type Config struct {
 
 	// SteamGridDB 凭证
 	SteamGridDBKey string
-
-	// 哈希匹配源开关（免 API Key）
-	HasheousEnabled bool
-	HasheousURL     string
-
-	// SwitchTitleDBURLs 按顺序尝试的 TitleDB 数据源。
-	// 可把中文源（CN.zh.json）放前面，让 Switch 优先拿到中文名称与简介。
-	SwitchTitleDBURLs []string
-	// TitleDBEnabled 是否启用 Switch TitleDB。
-	// 官方 US.en.json 约 90MB，首次使用会下载并缓存 7 天，因此允许关闭。
-	TitleDBEnabled bool
 
 	// BangumiEnabled 是否启用 Bangumi（bgm.tv）中文元数据源。
 	// 免 API Key，提供简体中文名 / 中文简介 / 发售日 / 开发商 / 发行商 / 评分，
@@ -67,29 +53,22 @@ type Config struct {
 	Concurrency int
 	// Timeout 单次外部请求超时
 	Timeout time.Duration
-	// CacheDir 本地缓存目录（TitleDB 等大文件落盘）
+	// CacheDir 本地缓存目录
 	CacheDir string
-	// TitleDBTTL TitleDB 缓存有效期
-	TitleDBTTL time.Duration
 }
 
 // DefaultConfig 返回内置默认值
 func DefaultConfig() Config {
 	return Config{
-		Enabled:           true,
-		HasheousEnabled:   true,
-		TitleDBEnabled:    true,
-		BangumiEnabled:    true,
-		SteamEnabled:      true,
-		HasheousURL:       DefaultHasheousURL,
-		RAWGURL:           DefaultRAWGURL,
-		BangumiURL:        DefaultBangumiURL,
-		SteamURL:          DefaultSteamURL,
-		SwitchTitleDBURLs: []string{DefaultSwitchTitleDBURL},
-		Concurrency:       4,
-		Timeout:           20 * time.Second,
-		CacheDir:          "meta-cache",
-		TitleDBTTL:        7 * 24 * time.Hour,
+		Enabled:         true,
+		BangumiEnabled:  true,
+		SteamEnabled:    true,
+		RAWGURL:         DefaultRAWGURL,
+		BangumiURL:      DefaultBangumiURL,
+		SteamURL:        DefaultSteamURL,
+		Concurrency:     4,
+		Timeout:         20 * time.Second,
+		CacheDir:        "meta-cache",
 	}
 }
 
@@ -102,25 +81,17 @@ func ConfigFromEnv() Config {
 	c.Enabled = envBool("METADATA_ENABLED", c.Enabled)
 	c.RAWGAPIKey = os.Getenv("RAWG_API_KEY")
 	c.SteamGridDBKey = os.Getenv("STEAMGRIDDB_API_KEY")
-	c.HasheousEnabled = envBool("HASHEOUS_API_ENABLED", c.HasheousEnabled)
-	c.TitleDBEnabled = envBool("SWITCH_TITLEDB_ENABLED", c.TitleDBEnabled)
 	c.BangumiEnabled = envBool("BANGUMI_ENABLED", c.BangumiEnabled)
 	c.SteamEnabled = envBool("STEAM_ENABLED", c.SteamEnabled)
 
 	if v := strings.TrimSpace(os.Getenv("BANGUMI_API_URL")); v != "" {
 		c.BangumiURL = strings.TrimRight(v, "/")
 	}
-	if v := strings.TrimSpace(os.Getenv("HASHEOUS_API_URL")); v != "" {
-		c.HasheousURL = strings.TrimRight(v, "/")
-	}
 	if v := strings.TrimSpace(os.Getenv("RAWG_API_URL")); v != "" {
 		c.RAWGURL = strings.TrimRight(v, "/")
 	}
 	if v := strings.TrimSpace(os.Getenv("STEAM_API_URL")); v != "" {
 		c.SteamURL = strings.TrimRight(v, "/")
-	}
-	if v := envList("SWITCH_TITLEDB_URLS"); len(v) > 0 {
-		c.SwitchTitleDBURLs = v
 	}
 	if v := strings.TrimSpace(os.Getenv("METADATA_CONCURRENCY")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -134,11 +105,6 @@ func ConfigFromEnv() Config {
 	}
 	if v := strings.TrimSpace(os.Getenv("METADATA_CACHE_DIR")); v != "" {
 		c.CacheDir = v
-	}
-	if v := strings.TrimSpace(os.Getenv("METADATA_TITLEDB_TTL")); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			c.TitleDBTTL = d
-		}
 	}
 	return c
 }

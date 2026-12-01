@@ -22,7 +22,7 @@ func TestGridsKeepsOnlyPortrait(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.SteamGridDBKey = "test-key"
-	p := NewPipeline(cfg, t.TempDir())
+	p := NewPipeline(cfg)
 	p.sgdb.baseURL = srv.URL
 
 	grids, err := p.Grids(context.Background(), 77)
@@ -52,7 +52,7 @@ func TestSearchGamesMapsYear(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.SteamGridDBKey = "test-key"
-	p := NewPipeline(cfg, t.TempDir())
+	p := NewPipeline(cfg)
 	p.sgdb.baseURL = srv.URL
 
 	games, err := p.SearchGames(context.Background(), "stellar")

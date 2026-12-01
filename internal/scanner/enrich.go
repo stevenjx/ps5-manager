@@ -218,21 +218,17 @@ func (*Scanner) scrapeTarget(ctx context.Context, p *meta.Pipeline, t store.Meta
 	return p.Scrape(ctx, target, root)
 }
 
-// psTitleIDPrefixes PS4 / PS5 / PS3 的 TitleID 前缀。
+// psTitleIDPrefixes PS4 / PS5 的 TitleID 前缀。
 var psTitleIDPrefixes = []string{
-	"CUSA", "PPSA", "BLES", "BLUS", "BCES", "BCUS", "NPEB", "NPHB", "NPUB", "NPJB",
+	"CUSA", "PPSA", "PCAS", "PCSB", "PCJS",
 }
 
 // looksLikeTitleID 判断字符串是否只是一个平台编号。
 //
 // 必须严格匹配格式，避免把 "GTA5" / "WRC9" 这类真实游戏名误判成编号：
-//   - PS4 / PS5 / PS3：4 位前缀 + 5 位数字（CUSA12345 / PPSA26397 / BLES00932）
-//   - Switch：16 位十六进制
+//   - PS4 / PS5：4 位前缀 + 5 位数字（CUSA12345 / PPSA26397）
 func looksLikeTitleID(s string) bool {
 	s = strings.ToUpper(strings.TrimSpace(s))
-	if len(s) == 16 && isHexString(s) {
-		return true
-	}
 	for _, p := range psTitleIDPrefixes {
 		if len(s) != len(p)+5 || !strings.HasPrefix(s, p) {
 			continue
@@ -250,18 +246,6 @@ func isDigitString(s string) bool {
 	}
 	for _, r := range s {
 		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func isHexString(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !((r >= '0' && r <= '9') || (r >= 'A' && r <= 'F')) {
 			return false
 		}
 	}
@@ -298,7 +282,7 @@ func buildTarget(t store.MetaTarget, roots []string) meta.Target {
 
 	platform := strings.ToLower(strings.TrimSpace(t.Platform))
 	titleID := t.TitleID
-	// PS3 的 TitleID 落在文件名的序列号上（如 [BLES00932]）
+	// 文件名里带 PS 序列号时（如 [PPSA01234]）用它补 TitleID
 	if titleID == "" && parsed.PSSerial != "" {
 		titleID = parsed.PSSerial
 	}

@@ -12,10 +12,8 @@ import (
 
 	"ps5-manager/internal/cover"
 	"ps5-manager/internal/meta"
-	"ps5-manager/internal/naming"
 	"ps5-manager/internal/pkg"
 	"ps5-manager/internal/store"
-	"ps5-manager/internal/sw"
 )
 
 // errNoPipeline 未启用元数据刮削
@@ -101,14 +99,8 @@ func (s *Scanner) ScanDirectory(ctx context.Context, dirPath string) error {
 			return nil
 		}
 
-		ext := strings.ToLower(filepath.Ext(path))
-		switch ext {
-		case ".pkg":
+		if strings.ToLower(filepath.Ext(path)) == ".pkg" {
 			s.handlePKG(path)
-		case ".iso":
-			s.handlePS3ISO(path)
-		case ".xci", ".nsp", ".nsz":
-			s.handleSwitch(path)
 		}
 		return nil
 	})
@@ -119,13 +111,8 @@ func (s *Scanner) ScanFile(path string) {
 	if ignoredFile(path) {
 		return
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".pkg":
+	if strings.ToLower(filepath.Ext(path)) == ".pkg" {
 		s.handlePKG(path)
-	case ".iso":
-		s.handlePS3ISO(path)
-	case ".xci", ".nsp", ".nsz":
-		s.handleSwitch(path)
 	}
 }
 
@@ -183,93 +170,6 @@ func (s *Scanner) handlePKG(path string) {
 		return
 	}
 	log.Printf("[Scanner] 已收录 %s [%s] (%s): %s", parsed.Platform, parsed.Category, parsed.TitleID, displayName)
-}
-
-// handlePS3ISO 解析并入库 PlayStation 3 标准镜像（Redump .iso）。
-//
-// PS3 镜像不做容器内解析（UDF/ISO9660 解析代价高且收益有限），
-// 改为「规范化文件名 + 序列号」入库；后续由元数据流水线用
-// 哈希匹配（Hasheous，仅 PS3 允许）精确关联官方名称。
-func (s *Scanner) handlePS3ISO(path string) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		log.Printf("[Scanner] 读取 PS3 镜像失败跳过: %s: %v", path, err)
-		return
-	}
-
-	parsed := naming.ParsePath(path)
-
-	// 序列号（如 BLES00932）作为 TitleID；缺失时退化为文件名
-	titleID := parsed.PSSerial
-	title := parsed.Name
-	if title == "" {
-		title = naming.CleanFileName(filepath.Base(path))
-	}
-	if titleID == "" {
-		titleID = naming.CleanFileName(filepath.Base(path))
-	}
-
-	region := ""
-	if len(parsed.Regions) > 0 {
-		region = strings.ToUpper(parsed.Regions[0])
-	}
-
-	rec := &store.Package{
-		TitleID:               titleID,
-		ContentID:             titleID,
-		Title:                 title,
-		DisplayName:           title,
-		IsPS5:                 false,
-		Platform:              "PS3",
-		Version:               parsed.Version,
-		Region:                region,
-		Category:              naming.CategoryGame,
-		FilePath:              path,
-		FileSize:              fi.Size(),
-		CategoryAuthoritative: true,
-	}
-
-	if err := s.store.SavePackage(rec, nil); err != nil {
-		log.Printf("[Scanner] 保存入库失败: %s: %v", path, err)
-		return
-	}
-	log.Printf("[Scanner] 已收录 PS3 [game] (%s): %s", titleID, title)
-}
-
-// handleSwitch 解析并入库 Nintendo Switch 游戏文件（XCI / NSP / NSZ）
-func (s *Scanner) handleSwitch(path string) {
-	parsed, err := sw.Parse(path)
-	if err != nil {
-		log.Printf("[Scanner] 解析 Switch 文件失败跳过: %s: %v", path, err)
-		return
-	}
-
-	displayName := parsed.Title
-	if parsed.Category == "dlc" && pkg.NameLooksRaw(parsed.Title, parsed.ContentID) {
-		displayName = pkg.BeautifyDLCName(parsed.Title, parsed.ContentID)
-	}
-
-	rec := &store.Package{
-		TitleID:     parsed.TitleID,
-		ContentID:   parsed.ContentID,
-		Title:       parsed.Title,
-		DisplayName: displayName,
-		IsPS5:       false,
-		Platform:    "SWITCH",
-		Version:     parsed.Version,
-		Region:      parsed.Region,
-		Category:    parsed.Category,
-		FilePath:    path,
-		FileSize:    parsed.FileSize,
-		// Switch 分类由 TitleID 索引位确定性推导，视为权威
-		CategoryAuthoritative: true,
-	}
-
-	if err := s.store.SavePackage(rec, nil); err != nil {
-		log.Printf("[Scanner] 保存入库失败: %s: %v", path, err)
-		return
-	}
-	log.Printf("[Scanner] 已收录 SWITCH [%s] (%s/%s): %s", parsed.Category, parsed.TitleID, parsed.Container, displayName)
 }
 
 // PruneMissing 删除「文件已不存在」的记录。
@@ -352,9 +252,8 @@ func pathUnderAny(filePath string, roots []string) bool {
 }
 
 // FetchMissingCovers 为所有「尚无本地封面」的游戏自动抓取封面：
-//  1. 优先使用元数据刮削已拿到的高清素材地址（RAWG / SteamGridDB / Switch TitleDB / 本地 gamelist）
-//  2. PlayStation：回退 PS Store 官方竖版封面（2:3）
-//  3. Nintendo Switch：回退 tinfoil.media 官方方形图标
+//  1. 优先使用元数据刮削已拿到的高清素材地址（RAWG / SteamGridDB / 本地 gamelist）
+//  2. 回退 PS Store 官方竖版封面（2:3）
 func (s *Scanner) FetchMissingCovers(ctx context.Context) {
 	if s.cover == nil {
 		return
@@ -368,16 +267,6 @@ func (s *Scanner) FetchMissingCovers(ctx context.Context) {
 	missing := func(g store.Package) bool {
 		if s.cover.Exists(g.TitleID, g.ID) {
 			return false
-		}
-		if strings.EqualFold(g.Platform, "SWITCH") {
-			// Switch 的封面 / 图标分目录存放，两者任一存在都算已处理
-			if s.cover.Sub("switch-banners").Exists(g.TitleID, g.ID) {
-				return false
-			}
-			if s.cover.Sub("switch-icons").Exists(g.TitleID, g.ID) {
-				return false
-			}
-			return g.TitleID != ""
 		}
 		return g.TitleID != "" || g.ContentID != ""
 	}
@@ -415,7 +304,6 @@ func (s *Scanner) FetchMissingCovers(ctx context.Context) {
 		}
 
 		var imgData []byte
-		// 不同用途的图片落到不同目录，避免 Switch 的图标把封面覆盖掉
 		target := s.cover
 
 		// 1) 先用刮削到的高清素材（在线 URL 直接下载；本地 file:// 直接读）
@@ -431,20 +319,9 @@ func (s *Scanner) FetchMissingCovers(ctx context.Context) {
 			}
 		}
 
-		// 2) 回退到平台官方源
+		// 2) 回退到 PS 官方封面接口
 		if len(imgData) <= 1024 {
-			if strings.EqualFold(g.Platform, "SWITCH") {
-				// 优先官方 16:9 横幅（更接近封面观感），失败再退回方形图标
-				if imgData = sw.FetchOnlineBanner(g.TitleID); len(imgData) > 1024 {
-					target = s.cover.Sub("switch-banners")
-				} else if imgData = sw.FetchOnlineIcon(g.TitleID); len(imgData) > 1024 {
-					target = s.cover.Sub("switch-icons")
-				}
-			} else if strings.EqualFold(g.Platform, "PS3") {
-				imgData = nil // PS3 无公开封面接口，交由刮削源处理
-			} else {
-				imgData = pkg.FetchOnlineCoverByGameID(g.TitleID, g.ContentID)
-			}
+			imgData = pkg.FetchOnlineCoverByGameID(g.TitleID, g.ContentID)
 		}
 
 		if len(imgData) <= 1024 {

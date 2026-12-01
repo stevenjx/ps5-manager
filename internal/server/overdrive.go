@@ -35,7 +35,7 @@ import (
 //	GET /api/overdrive/art/{pkg_id}?kind=  高清素材（hero / logo / banner / screenshot）
 //
 // 约定：
-//   - 只输出 PS5 / PS4；PS3 与 Switch 在任何入口都不可见（白名单 overdrivePlatforms）
+//   - 只输出 PS5 / PS4（白名单 overdrivePlatforms）
 //   - 全部只读，无鉴权、无副作用
 //   - 素材地址一律返回**相对路径**，由客户端拼上自己实际连通的 host（Docker 桥接下最可靠）
 //   - 下载地址返回**绝对路径**，因为 PS5 的下载器需要完整 URL

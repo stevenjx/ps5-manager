@@ -14,9 +14,8 @@ func TestLooksLikeTitleID(t *testing.T) {
 		// 真正的平台编号
 		{"PPSA26397", true},
 		{"CUSA00003", true},
-		{"BLES00932", true},
 		{"PPSA20397", true},
-		{"01007EF00011E000", true},
+		{"PCAS00003", true},
 		{"ppsa26397", true}, // 大小写不敏感
 		{" PPSA26397 ", true},
 
@@ -28,6 +27,9 @@ func TestLooksLikeTitleID(t *testing.T) {
 		{"Marvel's Spider-Man 2", false},
 		{"P5R", false},
 		{"", false},
+		// 已不再支持的平台编号不该被识别
+		{"BLES00932", false},
+		{"01007EF00011E000", false},
 
 		// 前缀对但长度不对
 		{"PPSA2639", false},

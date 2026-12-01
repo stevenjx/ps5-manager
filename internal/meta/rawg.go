@@ -31,9 +31,9 @@ const DefaultRAWGURL = "https://api.rawg.io/api"
 
 // rawgPlatformIDs RAWG 平台 ID（GET /api/platforms）。
 //
-//	ps3 -> 16, ps4 -> 18, ps5 -> 187, switch -> 7
+//	ps4 -> 18, ps5 -> 187
 var rawgPlatformIDs = map[string]int{
-	"ps3": 16, "ps4": 18, "ps5": 187, "switch": 7,
+	"ps4": 18, "ps5": 187,
 }
 
 // ---------- 响应结构 ----------

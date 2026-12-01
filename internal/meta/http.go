@@ -15,7 +15,7 @@ import (
 // UserAgent 所有出站请求统一标识
 const UserAgent = "ps5-manager/1.0 (+games-manager)"
 
-// maxJSONBytes 单个 JSON 响应体上限（TitleDB 除外，它走流式解析）
+// maxJSONBytes 单个 JSON 响应体上限
 const maxJSONBytes = 32 << 20
 
 // maxImageBytes 单张图片上限

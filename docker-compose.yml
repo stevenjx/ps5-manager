@@ -24,25 +24,21 @@ services:
       # 游戏目录实时监测间隔（新增/删除文件后自动更新），默认 5s；设为 0 可关闭
       - WATCH_INTERVAL=5s
 
-      # ================= 多平台分目录（可选）=================
+      # ================= 分平台目录（可选）=================
       # 设置后优先于界面里配置的目录；未设置的平台回退到界面设置 / PKG_DIR。
-      # 注意：Overdrive 接口只暴露 PS5 / PS4，PS3 与 Switch 严格隔离。
       # - PS5_DIR=/packages/PS5
       # - PS4_DIR=/packages/PS4
-      # - PS3_DIR=/packages/PS3
-      # - SWITCH_DIR=/packages/Switch
 
       # ================= 元数据刮削 =================
-      # 以下 4 个数据源【无需任何 API Key】即可工作（含中文名与中文简介）：
+      # 以下数据源【无需任何 API Key】即可工作（含中文名与中文简介）：
       #   本地 gamelist.xml（中文简介/译名）· Bangumi 番组计划（中文名/中文简介）
-      #   · Switch TitleDB（Switch 官方数据）· Hasheous
+      #   · Steam 商店（中文名可搜、游戏内截图）
       # 关闭在线刮削（仅用本地 gamelist.xml）：
       - METADATA_ENABLED=true
       # Bangumi（bgm.tv）：免 Key 的简体中文元数据源，无 RAWG 凭证时的中文简介主要来源
       - BANGUMI_ENABLED=true
-      - HASHEOUS_API_ENABLED=true
-      # Switch TitleDB 官方库约 90MB，首次使用会下载并缓存 7 天；不想下载设为 false
-      - SWITCH_TITLEDB_ENABLED=true
+      # Steam 商店：中文名游戏补简介与游戏内截图，并把中文名解析成英文名再交给 RAWG
+      - STEAM_ENABLED=true
 
       # ---- 以下两项为【可选增强】，留空不影响刮削 ----
       # RAWG：官方简介 / 发售日期 / 开发商 / 发行商 / 类型 / 横版背景图与截图
@@ -57,7 +53,7 @@ services:
       - METADATA_CONCURRENCY=4
       # 单次外部请求超时
       - METADATA_TIMEOUT=20s
-      # TitleDB 等大文件缓存目录（相对 CONFIG_DIR）
+      # 本地缓存目录（相对 CONFIG_DIR）
       - METADATA_CACHE_DIR=meta-cache
     volumes:
       # 持久化数据库配置与自定义封面

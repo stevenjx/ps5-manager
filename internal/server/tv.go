@@ -29,9 +29,8 @@ import (
 
 // tvPlatforms 是 TV 大屏端允许展示的平台白名单。
 //
-// TV 端只服务于 PS5 / PS4 客厅场景：PS3 与 Switch 的 ROM 体积、封面比例、
-// 元数据来源都不同，混在同一个大屏界面里会破坏列表一致性与手柄浏览体验，
-// 因此统一在数据源层过滤，catalog / spotlight / 详情页都不会出现其它平台。
+// TV 端只服务于 PS5 / PS4 客厅场景，因此统一在数据源层过滤：
+// catalog / spotlight / 详情页都不会出现这两个平台之外的记录。
 var tvPlatforms = map[string]bool{
 	"PS5": true,
 	"PS4": true,
@@ -55,7 +54,7 @@ type tvGame struct {
 	LogoURL      string   `json:"logo_url"`      // 透明 Logo（可空）
 	Version      string   `json:"version"`       //
 	PackageCount int      `json:"package_count"` // 本体 + 补丁 + DLC 的包数量
-	Platform     string   `json:"platform"`      // PS5 / PS4 / PS3 / SWITCH
+	Platform     string   `json:"platform"`      // PS5 / PS4
 	Year         int      `json:"year"`          //
 	Developer    string   `json:"developer"`     //
 	Summary      string   `json:"summary"`       // 简介（Discover Hero 三行文案，空则前端隐藏）
@@ -340,7 +339,7 @@ func (h *ServerHandler) handleTVPage(w http.ResponseWriter, r *http.Request) {
 		base = &pkgs[0]
 	}
 
-	// 深链守卫：TV 端不展示白名单外的平台（PS3 / Switch），直接 404，
+	// 深链守卫：TV 端不展示白名单外的平台，直接 404，
 	// 避免通过 #game/<title_id> 绕过目录过滤看到不该出现的游戏。
 	if !tvPlatformAllowed(base.Platform) {
 		http.Error(w, "not found", http.StatusNotFound)
@@ -465,7 +464,7 @@ func (h *ServerHandler) handleTVInstall(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// 与目录保持一致：TV 端不下发白名单外平台（PS3 / Switch）的安装任务
+	// 与目录保持一致：TV 端不下发白名单外平台的安装任务
 	if !tvPlatformAllowed(base.Platform) {
 		http.Error(w, "platform not supported by tv mode", http.StatusBadRequest)
 		return
@@ -656,8 +655,7 @@ func (h *ServerHandler) runHeroJob(force bool) {
 		return
 	}
 
-	// TV 端只展示 PS5 / PS4，补图任务也只处理这两个平台，
-	// 避免把 SteamGridDB 的配额花在 Switch / PS3 的 ROM 上。
+	// TV 端只展示 PS5 / PS4，补图任务也只处理这两个平台。
 	scoped := make([]store.MetaTarget, 0, len(targets))
 	for _, t := range targets {
 		if tvPlatformAllowed(t.Platform) {

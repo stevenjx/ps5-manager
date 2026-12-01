@@ -41,7 +41,7 @@ func TestTVFetchHeroesKeepsMutexUsable(t *testing.T) {
 	// 给一个假 Key 即可——空库下待补图的目标为 0，不会真的发请求。
 	cfg := meta.DefaultConfig()
 	cfg.SteamGridDBKey = "test-key"
-	h.meta = meta.NewPipeline(cfg, t.TempDir())
+	h.meta = meta.NewPipeline(cfg)
 
 	// 第一次：running=false，会重置进度并启动后台任务（空库，立刻结束）
 	rec := httptest.NewRecorder()

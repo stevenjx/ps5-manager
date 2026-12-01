@@ -26,20 +26,17 @@ ENV PKG_DIR=/packages
 ENV CONFIG_DIR=/config
 ENV EXTERNAL_IP=127.0.0.1
 
-# 多平台分目录（可选）：设置后优先于界面里配置的目录。
+# 分平台目录（可选）：设置后优先于界面里配置的目录。
 # 未设置的平台回退到 settings 表 / PKG_DIR。
 # ENV PS5_DIR=/packages/PS5
 # ENV PS4_DIR=/packages/PS4
-# ENV PS3_DIR=/packages/PS3
-# ENV SWITCH_DIR=/packages/Switch
 
 # 元数据刮削：以下默认值均为「免 Key」数据源，无需任何 API Key 即可工作。
 # RAWG_API_KEY / STEAMGRIDDB_API_KEY 为可选增强，
 # 请通过 .env 或 docker-compose 的 environment 注入，切勿写进镜像。
 ENV METADATA_ENABLED=true
 ENV BANGUMI_ENABLED=true
-ENV HASHEOUS_API_ENABLED=true
-ENV SWITCH_TITLEDB_ENABLED=true
+ENV STEAM_ENABLED=true
 ENV METADATA_CONCURRENCY=4
 
 ENTRYPOINT ["/app/ps5-manager"]

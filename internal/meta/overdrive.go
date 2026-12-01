@@ -519,7 +519,7 @@ func coreGameName(key string) string {
 			}
 		}
 	}
-	for _, tag := range []string{" ps5", " ps4", " ps3"} {
+	for _, tag := range []string{" ps5", " ps4"} {
 		key = strings.TrimSpace(strings.TrimSuffix(key, tag))
 	}
 	return key

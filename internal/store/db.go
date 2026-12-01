@@ -396,13 +396,11 @@ var platformDirSettings = []struct {
 }{
 	{"ps5_dir", "PS5_DIR"},
 	{"ps4_dir", "PS4_DIR"},
-	{"ps3_dir", "PS3_DIR"},
-	{"switch_dir", "SWITCH_DIR"},
 }
 
 // GetScanDirs 获取所有配置的扫描目录（去重）。
 //
-// 优先级：环境变量（PS5_DIR / PS4_DIR / PS3_DIR / SWITCH_DIR）> settings 表 > defaultDir。
+// 优先级：环境变量（PS5_DIR / PS4_DIR）> settings 表 > defaultDir。
 // 某个平台设了环境变量后就不再读取该平台的 settings，避免新旧路径同时被扫描。
 func (s *Store) GetScanDirs(defaultDir string) []string {
 	dirSet := make(map[string]bool)

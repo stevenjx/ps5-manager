@@ -11,37 +11,33 @@ import (
 // Pipeline 元数据刮削流水线。
 //
 // 回退顺序（First match wins：每个字段首个填成功的源即被采用）：
+//  0. overdrive —— 本地离线元数据（命中「简介 + 封面」即短路，零网络）
 //  1. gamelist  —— 本地 gamelist.xml，注入中文官方简介与中文译名（最高优先级）
 //  2. bangumi   —— 中文在线源（免 Key）：简体中文名 / 中文简介 / 开发商 / 发行商 / 评分
-//  3. titledb   —— Switch 专用：按 TitleID 精确匹配官方 eShop 名称 / 简介 / Banner / BoxArt
-//  4. hasheous  —— 哈希匹配（仅 PS3 白名单平台），回填官方名称
-//  5. rawg      —— 通用兜底：官方简介、发售日期、开发商/发行商、横版背景、截图
-//  6. sgdb      —— SteamGridDB：补齐高清封面 / 透明 Logo / Hero 背景（不覆盖已有）
+//  3. rawg      —— 通用兜底：官方简介、发售日期、开发商/发行商、横版背景、截图
+//  4. steam     —— 中文名游戏补简介与游戏内截图；也用于把中文名解析成英文名
+//  5. sgdb      —— SteamGridDB：补齐高清封面 / 透明 Logo / Hero 背景（不覆盖已有）
 //
-// 中文优先：gamelist 与 bangumi 都排在 TitleDB / RAWG 之前，因此有中文简介时
+// 中文优先：gamelist 与 bangumi 都排在 RAWG 之前，因此有中文简介时
 // 不会被英文数据顶替；只有中文源全部落空时才回退到英文源。
 //
-// 严格约束：PS4 / PS5 / Switch **不参与哈希计算**（见 HashingAllowed），
-// 它们只走「规范化文件名 + (rawg-xxxx) 语义化标签」纯文件名匹配。
+// 本工具只管理 PS4 / PS5。**不做全文件哈希**：PKG 体积巨大，一律走
+// 「规范化文件名 + (rawg-xxxx) 语义化标签」纯文件名匹配。
 type Pipeline struct {
 	cfg      Config
 	gamelist *GamelistProvider
-	titledb  *TitleDB
 	bangumi  *BangumiClient
-	hasheous *HasheousClient
 	rawg     *RAWGClient
 	steam    *SteamClient
 	sgdb     *SGDBClient
 }
 
-// NewPipeline 构造流水线。cacheDir 用于 TitleDB 等大文件落盘缓存。
-func NewPipeline(cfg Config, cacheDir string) *Pipeline {
+// NewPipeline 构造流水线。
+func NewPipeline(cfg Config) *Pipeline {
 	return &Pipeline{
 		cfg:      cfg,
 		gamelist: NewGamelistProvider(),
-		titledb:  NewTitleDB(cfg, cacheDir),
 		bangumi:  NewBangumiClient(cfg),
-		hasheous: NewHasheousClient(cfg),
 		rawg:     NewRAWGClient(cfg),
 		steam:    NewSteamClient(cfg),
 		sgdb:     NewSGDBClient(cfg),
@@ -56,8 +52,7 @@ func (p *Pipeline) OnlineEnabled() bool {
 	if p == nil || !p.cfg.Enabled {
 		return false
 	}
-	return p.rawg.Enabled() || p.sgdb.Enabled() || p.bangumi.Enabled() ||
-		p.steam.Enabled() || p.hasheous.Enabled() || len(p.cfg.SwitchTitleDBURLs) > 0
+	return p.rawg.Enabled() || p.sgdb.Enabled() || p.bangumi.Enabled() || p.steam.Enabled()
 }
 
 // Scrape 对单个目标执行完整回退流水线。
@@ -112,7 +107,7 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 	}
 
 	// ---- 2) Bangumi 中文元数据（免 Key；中文简介优先于英文源）----
-	// 排在 TitleDB / RAWG 之前，确保中文名与中文简介不会被英文数据顶替。
+	// 排在 RAWG 之前，确保中文名与中文简介不会被英文数据顶替。
 	// 仅在「尚无简介」时检索，避免对已有中文本地简介的记录做无谓请求。
 	// 封面此处先不合并，留给 RAWG / SteamGridDB 优先，最后再兜底（见函数末尾）。
 	var bg *Result
@@ -131,22 +126,7 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 		}
 	}
 
-	// ---- 3) Switch TitleDB（仅 Switch，按 TitleID 精确匹配官方数据）----
-	if strings.EqualFold(t.Platform, "switch") && t.TitleID != "" && p.titledb != nil {
-		if m, err := p.titledb.Lookup(ctx, []string{t.TitleID}); err != nil {
-			errs = append(errs, err)
-		} else if e, ok := m[normalizeTitleID(t.TitleID)]; ok {
-			out.Merge(e.ToResult())
-		}
-	}
-
-	// ---- 4) 哈希匹配（仅白名单平台；PS4/PS5/Switch 严禁哈希）----
-	// 已有 (rawg-xxxx) 内联 ID 时跳过，避免无谓的整文件哈希。
-	if t.ProviderID == 0 && HashingAllowed(t.Platform) && strings.TrimSpace(t.FilePath) != "" {
-		p.hashMatch(ctx, t, out, &errs)
-	}
-
-	// ---- 5) RAWG 官方元数据（英文兜底）----
+	// ---- 3) RAWG 官方元数据（英文兜底）----
 	//
 	// RAWG 只认拉丁文标题：库里「匹诺曹的谎言」「鬼武者：劍之道」这类纯中文名
 	// 直接拿去做关键词，返回的全是无关条目。所以先联网把中文名解析成英文名
@@ -173,7 +153,7 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 		}
 	}
 
-	// ---- 5.5) Steam 商店补简介与游戏内截图 ----
+	// ---- 4) Steam 商店补简介与游戏内截图 ----
 	//
 	// 排在 RAWG 之后：中文名游戏 RAWG 命中不了，这里按同一套关键词再试一次。
 	// 只在「还缺简介或还缺截图」时才请求，避免每次都多打两个接口。
@@ -185,7 +165,7 @@ func (p *Pipeline) Scrape(ctx context.Context, t Target, scanRoot string) (*Resu
 		}
 	}
 
-	// ---- 6) SteamGridDB 素材补齐（只填空缺字段）----
+	// ---- 5) SteamGridDB 素材补齐（只填空缺字段）----
 	if p.sgdb.Enabled() {
 		if name := searchName(out, t); name != "" {
 			sg, err := p.sgdb.FetchForName(ctx, name)
@@ -297,27 +277,6 @@ func rawName(out *Result, t Target) string {
 	return ""
 }
 
-// hashMatch 计算文件哈希并交给 Hasheous 匹配官方名称。
-func (p *Pipeline) hashMatch(ctx context.Context, t Target, out *Result, errs *[]error) {
-	hashes, err := ComputeFileHashes(ctx, t.FilePath)
-	if err != nil {
-		*errs = append(*errs, err)
-		return
-	}
-	if hashes.Empty() {
-		return
-	}
-	log.Printf("[Meta] 哈希匹配 %s (%s) md5=%s", t.GameName, t.Platform, truncate(hashes.MD5, 12))
-
-	if p.hasheous.Enabled() {
-		if res, err := p.hasheous.Lookup(ctx, hashes); err != nil {
-			*errs = append(*errs, err)
-		} else if res != nil {
-			out.Merge(res)
-		}
-	}
-}
-
 // SGDBEnabled 是否配置了 SteamGridDB（批量补 Hero 图需要它）
 func (p *Pipeline) SGDBEnabled() bool {
 	return p != nil && p.sgdb.Enabled()
@@ -397,12 +356,10 @@ func (p *Pipeline) Status() map[string]any {
 		{"id": string(SourceGamelist), "name": "本地 gamelist.xml（中文优先）", "enabled": true, "free": true},
 		{"id": string(SourceBangumi), "name": "Bangumi 番组计划（免 Key，中文简介）",
 			"enabled": p.bangumi.Enabled(), "free": true},
-		{"id": string(SourceTitleDB), "name": "Switch TitleDB（免 Key，首次下载约 90MB）",
-			"enabled": p.cfg.TitleDBEnabled, "free": true},
-		{"id": string(SourceHasheous), "name": "Hasheous（免 Key，仅 PS3 哈希）",
-			"enabled": p.hasheous.Enabled(), "free": true},
 		{"id": string(SourceRAWG), "name": "RAWG Database（官方元数据兜底）",
 			"enabled": p.rawg.Enabled(), "free": false},
+		{"id": string(SourceSteam), "name": "Steam 商店（免 Key，中文名可搜、游戏内截图）",
+			"enabled": p.steam.Enabled(), "free": true},
 		{"id": string(SourceSGDB), "name": "SteamGridDB（高清素材）",
 			"enabled": p.sgdb.Enabled(), "free": false},
 	}
@@ -416,10 +373,10 @@ func (p *Pipeline) Status() map[string]any {
 		"rawg_key":         Mask(p.cfg.RAWGAPIKey),
 		"sgdb_key":         Mask(p.cfg.SteamGridDBKey),
 		"concurrency":      p.cfg.Concurrency,
-		"priority":         []string{"gamelist", "bangumi", "titledb", "hasheous", "rawg", "sgdb"},
-		"hash_platforms":   []string{"ps3"},
-		"chinese_sources":  []string{"gamelist", "bangumi", "titledb"},
-		"no_key_available": p.bangumi.Enabled() || p.hasheous.Enabled() || p.cfg.TitleDBEnabled,
+		"priority":         []string{"gamelist", "bangumi", "rawg", "steam", "sgdb"},
+		"platforms":        []string{"ps4", "ps5"},
+		"chinese_sources":  []string{"gamelist", "bangumi"},
+		"no_key_available": p.bangumi.Enabled() || p.steam.Enabled(),
 		"sources":          sources,
 	}
 }

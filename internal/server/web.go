@@ -23,7 +23,7 @@ const indexHTML = `<!DOCTYPE html>
   <meta name="theme-color" content="#07090e">
   <title>Games Manager</title>
   <!-- 自托管样式，完全摆脱 cdn.tailwindcss.com -->
-  <link rel="stylesheet" href="/static/style.css?v=24">
+  <link rel="stylesheet" href="/static/style.css?v=25">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230070d1'/%3E%3Ctext x='50' y='66' text-anchor='middle' font-size='52' font-weight='900' fill='white' font-family='sans-serif'%3EP%3C/text%3E%3C/svg%3E">
 </head>
 <body onclick="closeContextMenu()">
@@ -53,8 +53,6 @@ const indexHTML = `<!DOCTYPE html>
       <div class="filter-tabs">
         <button onclick="setFilter('PS5')" id="filter-PS5" class="filter-tab active">PS5</button>
         <button onclick="setFilter('PS4')" id="filter-PS4" class="filter-tab">PS4</button>
-        <button onclick="setFilter('PS3')" id="filter-PS3" class="filter-tab">PS3</button>
-        <button onclick="setFilter('SWITCH')" id="filter-SWITCH" class="filter-tab">Switch</button>
       </div>
 
       <div class="filter-tabs" title="切换卡片显示样式">
@@ -211,7 +209,7 @@ const indexHTML = `<!DOCTYPE html>
         <!-- 存储目录 -->
         <div id="tab-storage" class="settings-panel">
           <div class="panel-head">
-            <span class="field-hint">扫描这些目录下的 .pkg / .iso / .nsp / .xci / .nsz 文件。</span>
+            <span class="field-hint">扫描这些目录下的 .pkg 文件（PS5 / PS4 本体、补丁与 DLC）。</span>
             <button onclick="addCustomDirInput('')" class="btn-add-dir">+ 添加目录</button>
           </div>
           <div class="modal-section">
@@ -226,20 +224,6 @@ const indexHTML = `<!DOCTYPE html>
             <div class="modal-input-row">
               <input id="modalPs4Dir" type="text" placeholder="/packages/ps4 或本地绝对路径">
               <button onclick="openFolderPicker('modalPs4Dir')" class="btn btn-secondary">选择路径</button>
-            </div>
-          </div>
-          <div class="modal-section">
-            <label class="modal-label">PS3 游戏目录</label>
-            <div class="modal-input-row">
-              <input id="modalPs3Dir" type="text" placeholder="/packages/ps3 或本地绝对路径">
-              <button onclick="openFolderPicker('modalPs3Dir')" class="btn btn-secondary">选择路径</button>
-            </div>
-          </div>
-          <div class="modal-section">
-            <label class="modal-label">Switch 游戏目录</label>
-            <div class="modal-input-row">
-              <input id="modalSwitchDir" type="text" placeholder="/packages/switch 或本地绝对路径">
-              <button onclick="openFolderPicker('modalSwitchDir')" class="btn btn-secondary">选择路径</button>
             </div>
           </div>
           <div id="customDirsContainer" class="custom-dirs"></div>
@@ -265,8 +249,6 @@ const indexHTML = `<!DOCTYPE html>
             <label class="meta-check"><input type="checkbox" id="metaEnabled"> 启用在线刮削</label>
             <label class="meta-check"><input type="checkbox" id="metaBangumi"> Bangumi（免 Key，中文名 / 中文简介）</label>
             <label class="meta-check"><input type="checkbox" id="metaSteam"> Steam 商店（免 Key，中文名可搜 · 游戏内截图 · 中文名转英文名）</label>
-            <label class="meta-check"><input type="checkbox" id="metaTitleDB"> Switch TitleDB（免 Key，首次约 90MB）</label>
-            <label class="meta-check"><input type="checkbox" id="metaHasheous"> Hasheous（免 Key，仅 PS3 哈希）</label>
           </div>
 
           <div class="modal-section">
@@ -387,19 +369,6 @@ const indexHTML = `<!DOCTYPE html>
       }
     }, true);
 
-    // Switch 的图片来源可能是「竖版封面 / 16:9 横幅 / 方形图标」三种，
-    // 加载完成后按实际宽高打标记，让 CSS 决定是裁切铺满还是完整居中。
-    document.addEventListener('load', function(e) {
-      const t = e.target;
-      if (!t || t.tagName !== 'IMG' || !t.classList.contains('cover-img')) return;
-      const card = t.closest('.ps-card');
-      if (!card || card.dataset.platform !== 'SWITCH') return;
-      const h = t.naturalHeight || 1;
-      const ratio = t.naturalWidth / h;
-      t.classList.toggle('is-square', ratio > 0.87 && ratio < 1.15);
-      t.classList.toggle('is-landscape', ratio > 1.3);
-    }, true);
-
     /* ============== 显示样式切换（封面 / 图标） ============== */
     function setViewMode(mode) {
       viewMode = (mode === 'icon') ? 'icon' : 'cover';
@@ -412,11 +381,10 @@ const indexHTML = `<!DOCTYPE html>
     /* ============== 过滤 ============== */
     function setFilter(cat) {
       currentFilter = cat;
-      ['PS5', 'PS4', 'PS3', 'SWITCH'].forEach(k => {
+      ['PS5', 'PS4'].forEach(k => {
         const btn = document.getElementById('filter-' + k);
         btn.classList.toggle('active', k === cat);
       });
-      // 切换平台时同步显示样式（Switch 强制图标模式）
       applyViewClasses();
       loadTimestamp = Date.now();
       render();
@@ -429,9 +397,8 @@ const indexHTML = `<!DOCTYPE html>
       if (name.length > 28) name = name.slice(0, 27) + '…';
       const safe = name
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      const isSw = platform === 'SWITCH';
-      const strokeCol = isSw ? '#e60012' : '#0070d1';
-      const textTag = isSw ? 'SWITCH' : (platform === 'PS5' ? 'PS5 GAME' : (platform === 'PS3' ? 'PS3 GAME' : 'PS4 GAME'));
+      const strokeCol = '#0070d1';
+      const textTag = (platform === 'PS5' ? 'PS5 GAME' : 'PS4 GAME');
       const square = (mode === 'icon');
       const W = 600;
       const H = square ? 600 : 900;
@@ -670,13 +637,11 @@ const indexHTML = `<!DOCTYPE html>
         const platform = (g.platform || (g.is_ps5 ? 'PS5' : 'PS4')).toUpperCase();
         const iconSrc = '/api/v1/games/' + g.id + '/icon?v=' + loadTimestamp + '&mode=' + mode;
         const version = g.version || 'v1.0.0';
-        const region = g.region || (platform === 'SWITCH' ? '全区' : '港版');
+        const region = g.region || '港版';
         const dlcCount = g.dlc_count || 0;
 
         let badgeClass = 'badge badge-ps4';
         if (platform === 'PS5') badgeClass = 'badge badge-ps5';
-        else if (platform === 'PS3') badgeClass = 'badge badge-ps3';
-        else if (platform === 'SWITCH') badgeClass = 'badge badge-switch';
 
         // ---- 刮削到的元数据（可能为空）----
         const m = g.meta || null;
@@ -686,11 +651,7 @@ const indexHTML = `<!DOCTYPE html>
         const displayTitle = (m && m.name_cn) ? m.name_cn : (g.title || '');
 
         // 卡片上不再放「传送到 PS5」按钮：列表页容易误触，安装入口保留在详情弹窗。
-        // Switch 的「下载到 Switch」是文件下载，语义不同，继续保留。
         let actionBtn = '';
-        if (platform === 'SWITCH') {
-          actionBtn = '<a href="/download/' + g.id + '" download class="btn-download">下载到 Switch</a>';
-        }
 
         let dlcBadge = '';
         if (dlcCount > 0) {
@@ -705,7 +666,6 @@ const indexHTML = `<!DOCTYPE html>
         const safeDisplay = displayTitle.replace(/"/g, '&quot;');
         card.dataset.title = g.title || 'GAME';
         card.dataset.platform = platform;
-        const isSwitch = (platform === 'SWITCH');
 
         // 元数据摘要行：年份 · 开发商 · 评分
         let metaLine = '';
@@ -720,8 +680,7 @@ const indexHTML = `<!DOCTYPE html>
         const metaBadge = hasMeta ? '<span class="meta-dot" title="已刮削元数据">✦</span>' : '';
 
         card.innerHTML =
-          '<div class="icon-container' + (isSwitch ? ' is-switch' : '') + '"' +
-          (isSwitch ? ' style="--card-bg:url(&quot;' + iconSrc + '&quot;)"' : '') +
+          '<div class="icon-container"'+
           ' onclick="openGameDetail(' + g.id + ')" oncontextmenu="showCardContextMenu(event, ' + g.id + ')">' +
           '  <img class="cover-img" src="' + iconSrc + '" alt="' + safeTitle + '" loading="lazy">' +
           '</div>' +
@@ -833,8 +792,6 @@ const indexHTML = `<!DOCTYPE html>
         const json = await res.json();
         document.getElementById('modalPs5Dir').value = json.ps5_dir || '';
         document.getElementById('modalPs4Dir').value = json.ps4_dir || '';
-        document.getElementById('modalPs3Dir').value = json.ps3_dir || '';
-        document.getElementById('modalSwitchDir').value = json.switch_dir || '';
         const customContainer = document.getElementById('customDirsContainer');
         customContainer.innerHTML = '';
         if (json.custom_dirs && json.custom_dirs.length > 0) {
@@ -877,8 +834,6 @@ const indexHTML = `<!DOCTYPE html>
       const data = {
         ps5_dir: document.getElementById('modalPs5Dir').value.trim(),
         ps4_dir: document.getElementById('modalPs4Dir').value.trim(),
-        ps3_dir: document.getElementById('modalPs3Dir').value.trim(),
-        switch_dir: document.getElementById('modalSwitchDir').value.trim(),
         custom_dirs: customDirs
       };
       const res = await fetch('/api/v1/settings', {
@@ -1093,8 +1048,7 @@ const indexHTML = `<!DOCTYPE html>
         const s = await r.json();
         const items = [
           ['PS5', s.ps5_dir],
-          ['PS4', s.ps4_dir],
-          ['Switch', s.switch_dir]
+          ['PS4', s.ps4_dir]
         ].concat((s.custom_dirs || []).map(d => ['自定义', d]));
         const seen = new Set();
         for (const [label, dir] of items) {
@@ -1381,11 +1335,7 @@ const indexHTML = `<!DOCTYPE html>
 
       // 操作按钮
       let actions = '';
-      if (platform === 'SWITCH') {
-        actions += '<a href="/download/' + gameId + '" download class="btn btn-primary">下载到 Switch</a>';
-      } else {
-        actions += '<button onclick="installGame(' + gameId + ')" class="btn btn-primary">传送到 PS5</button>';
-      }
+      actions += '<button onclick="installGame(' + gameId + ')" class="btn btn-primary">传送到 PS5</button>';
       actions += '<button onclick="scrapeGame(' + gameId + ')" class="btn btn-secondary">重新刮削</button>';
       document.getElementById('detailActions').innerHTML = actions;
 
@@ -1630,8 +1580,6 @@ const indexHTML = `<!DOCTYPE html>
         document.getElementById('metaEnabled').checked = !!s.enabled;
         document.getElementById('metaBangumi').checked = s.bangumi_enabled !== false;
         document.getElementById('metaSteam').checked = s.steam_enabled !== false;
-        document.getElementById('metaHasheous').checked = !!s.hasheous_enabled;
-        document.getElementById('metaTitleDB').checked = s.titledb_enabled !== false;
         document.getElementById('metaRAWGKey').value = '';
         document.getElementById('metaRAWGKey').placeholder =
           s.rawg_configured ? ('已配置（' + (s.rawg_key_mask || '****') + '），留空表示不修改') : 'RAWG API Key';
@@ -1648,8 +1596,6 @@ const indexHTML = `<!DOCTYPE html>
         enabled: document.getElementById('metaEnabled').checked,
         bangumi_enabled: document.getElementById('metaBangumi').checked,
         steam_enabled: document.getElementById('metaSteam').checked,
-        hasheous_enabled: document.getElementById('metaHasheous').checked,
-        titledb_enabled: document.getElementById('metaTitleDB').checked,
         rawg_api_key: document.getElementById('metaRAWGKey').value.trim(),
         sgdb_api_key: document.getElementById('metaSGDBKey').value.trim()
       };
@@ -1788,9 +1734,9 @@ const indexHTML = `<!DOCTYPE html>
     /* ============== 启动 ============== */
     document.getElementById('searchInput').addEventListener('input', (e) => loadGames(e.target.value));
     const qs = new URLSearchParams(location.search);
-    // 平台过滤：?platform=PS5|PS4|SWITCH
+    // 平台过滤：?platform=PS5|PS4
     const urlPlat = (qs.get('platform') || '').toUpperCase();
-    if (['PS5', 'PS4', 'PS3', 'SWITCH'].includes(urlPlat)) currentFilter = urlPlat;
+    if (['PS5', 'PS4'].includes(urlPlat)) currentFilter = urlPlat;
     // 显示样式：?view=icon|cover 优先，其次 localStorage
     const urlView = qs.get('view');
     if (urlView === 'icon' || urlView === 'cover') viewMode = urlView;

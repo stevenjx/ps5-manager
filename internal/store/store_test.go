@@ -209,7 +209,7 @@ func TestListMetaTargets(t *testing.T) {
 	}{
 		{"PS5", "game", "A", false},
 		{"PS5", "game", "B", true},
-		{"SWITCH", "game", "C", false},
+		{"PS4", "game", "C", false},
 		{"PS5", "dlc", "D", false}, // DLC 不参与刮削
 	}
 	for i, s := range seed {

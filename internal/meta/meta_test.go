@@ -2,7 +2,6 @@ package meta
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,50 +14,11 @@ import (
 
 // ---------- 哈希策略 ----------
 
-func TestHashingAllowed(t *testing.T) {
-	// 严格约束：只有 PS3 允许全文件哈希；PS4/PS5/Switch 严禁
-	cases := map[string]bool{
-		"ps3": true, "PS3": true,
-		"ps4": false, "ps5": false, "switch": false, "SWITCH": false,
-		"": false, "xbox": false,
-	}
-	for platform, want := range cases {
-		if got := HashingAllowed(platform); got != want {
-			t.Errorf("HashingAllowed(%q) = %v, 期望 %v", platform, got, want)
-		}
-	}
-}
-
-func TestComputeFileHashes(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "a.iso")
-	if err := os.WriteFile(p, []byte("hello"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h, err := ComputeFileHashes(context.Background(), p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h.MD5 != "5d41402abc4b2a76b9719d911017c592" {
-		t.Errorf("MD5 = %s", h.MD5)
-	}
-	if h.SHA1 != "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d" {
-		t.Errorf("SHA1 = %s", h.SHA1)
-	}
-	// CRC32 为 8 位小写十六进制（对齐 RomM crc32_to_hex）
-	if h.CRC != "3610a686" {
-		t.Errorf("CRC = %s", h.CRC)
-	}
-	if len(h.CRC) != 8 {
-		t.Errorf("CRC 应为 8 位，得到 %d", len(h.CRC))
-	}
-}
-
 // ---------- RAWG ----------
 
 func TestRAWG_PlatformIDs(t *testing.T) {
 	// 对照 GET /api/platforms
-	want := map[string]int{"ps3": 16, "ps4": 18, "ps5": 187, "switch": 7}
+	want := map[string]int{"ps4": 18, "ps5": 187}
 	for slug, id := range want {
 		if rawgPlatformIDs[slug] != id {
 			t.Errorf("rawgPlatformIDs[%s] = %d, 期望 %d", slug, rawgPlatformIDs[slug], id)
@@ -214,129 +174,6 @@ func TestGamelistLookup_ChineseDescriptionWins(t *testing.T) {
 	}
 }
 
-// ---------- TitleDB ----------
-
-func TestTitleDBLookup_Streaming(t *testing.T) {
-	body := `{
-  "0100F2C0115B6000": {
-    "id": "0100F2C0115B6000",
-    "name": "The Legend of Zelda: Tears of the Kingdom",
-    "description": "在广阔的海拉鲁大陆上展开冒险。",
-    "publisher": "Nintendo",
-    "developer": "Nintendo EPD",
-    "releaseDate": 20230512,
-    "category": ["Adventure", "Action"],
-    "languages": ["zh", "en"],
-    "bannerUrl": "https://img.example.com/banner.jpg",
-    "frontBoxArt": "https://img.example.com/box.jpg",
-    "screenshots": ["https://img.example.com/s1.jpg"],
-    "size": 17179869184,
-    "isDemo": false
-  },
-  "0100000000000001": {
-    "name": "Unwanted Entry",
-    "description": "不应被解析"
-  }
-}`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(body))
-	}))
-	defer srv.Close()
-
-	cfg := DefaultConfig()
-	cfg.SwitchTitleDBURLs = []string{srv.URL + "/US.en.json"}
-	cfg.TitleDBTTL = time.Hour
-
-	db := NewTitleDB(cfg, t.TempDir())
-	got, err := db.Lookup(context.Background(), []string{"0100F2C0115B6000"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, ok := got["0100F2C0115B6000"]
-	if !ok {
-		t.Fatalf("未命中，得到 %v", got)
-	}
-	if e.Name != "The Legend of Zelda: Tears of the Kingdom" {
-		t.Errorf("Name = %q", e.Name)
-	}
-	if e.ReleaseDate != "2023-05-12" {
-		t.Errorf("ReleaseDate = %q, 期望 2023-05-12", e.ReleaseDate)
-	}
-	if e.Publisher != "Nintendo" {
-		t.Errorf("Publisher = %q", e.Publisher)
-	}
-	if e.Size != 17179869184 {
-		t.Errorf("Size = %d", e.Size)
-	}
-
-	r := e.ToResult()
-	if r.Summary == "" || r.Artwork.Cover != "https://img.example.com/box.jpg" {
-		t.Errorf("ToResult 结果不完整: %+v", r)
-	}
-}
-
-func TestFormatTitleDBDate(t *testing.T) {
-	if got := formatTitleDBDate(20230512); got != "2023-05-12" {
-		t.Errorf("got %q", got)
-	}
-	if got := formatTitleDBDate(0); got != "" {
-		t.Errorf("0 应返回空串，得到 %q", got)
-	}
-}
-
-// ---------- Hasheous ----------
-
-func TestHasheousLookup(t *testing.T) {
-	var calls int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&calls, 1)
-		if r.URL.Path != "/Lookup/ByHash" {
-			t.Errorf("路径 = %s", r.URL.Path)
-		}
-		if r.URL.Query().Get("returnFields") != "Signatures, Metadata, Attributes" {
-			t.Errorf("returnFields = %q", r.URL.Query().Get("returnFields"))
-		}
-		// 校验请求体是哈希对象数组
-		var body []map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Errorf("请求体解析失败: %v", err)
-		}
-		if len(body) != 1 || body[0]["mD5"] == "" {
-			t.Errorf("请求体 = %v", body)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-  "id": 42,
-  "name": "Demon's Souls",
-  "attributes": [{"attributeName": "Logo", "link": "/images/logo.png"}],
-  "signatures": {"Redump": {}}
-}`))
-	}))
-	defer srv.Close()
-
-	cfg := DefaultConfig()
-	cfg.HasheousURL = srv.URL
-	c := NewHasheousClient(cfg)
-
-	r, err := c.Lookup(context.Background(), FileHashes{MD5: "abc", SHA1: "def", CRC: "12345678"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r == nil {
-		t.Fatal("未命中")
-	}
-	if r.Title != "Demon's Souls" {
-		t.Errorf("Title = %q，应由 Hasheous 回填", r.Title)
-	}
-	if r.Artwork.Cover != srv.URL+"/images/logo.png" {
-		t.Errorf("Cover = %q", r.Artwork.Cover)
-	}
-	if atomic.LoadInt32(&calls) != 1 {
-		t.Errorf("请求次数 = %d", calls)
-	}
-}
-
 // ---------- SteamGridDB ----------
 
 func TestSGDBArtwork(t *testing.T) {
@@ -419,8 +256,8 @@ func fakeRAWGServer(t *testing.T, listJSON, detailJSON string) *httptest.Server 
 
 func newTestPipeline(t *testing.T, cfg Config, rawgSrv *httptest.Server) *Pipeline {
 	t.Helper()
-	p := NewPipeline(cfg, t.TempDir())
-	// 单元测试必须完全离线：这些用例只验证 RAWG / TitleDB / 哈希分支。
+	p := NewPipeline(cfg)
+	// 单元测试必须完全离线：这些用例只验证 RAWG / gamelist 分支。
 	// Bangumi 没有可注入的 baseURL，若保持启用就会真的请求 api.bgm.tv，
 	// 在 CI 上表现为 20s 超时后整个 test job 失败。
 	p.bangumi = &BangumiClient{enabled: false}
@@ -534,105 +371,6 @@ func TestPipeline_InlineProviderTagSkipsSearch(t *testing.T) {
 	}
 }
 
-func TestPipeline_PS5NeverHashes(t *testing.T) {
-	// PS5 严禁哈希：Hasheous 不应被调用
-	var hashCalls int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hashCalls, 1)
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-
-	dir := t.TempDir()
-	pkg := filepath.Join(dir, "game.pkg")
-	if err := os.WriteFile(pkg, []byte("data"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := DefaultConfig()
-	cfg.HasheousURL = srv.URL
-	p := newTestPipeline(t, cfg, nil)
-
-	target := Target{Platform: "ps5", FilePath: pkg, GameName: "Some Game"}
-	if _, err := p.Scrape(context.Background(), target, dir); err != nil {
-		t.Fatalf("Scrape 报错: %v", err)
-	}
-	if n := atomic.LoadInt32(&hashCalls); n != 0 {
-		t.Errorf("PS5 不应发起哈希匹配请求，实际 %d 次", n)
-	}
-}
-
-func TestPipeline_PS3UsesHashMatch(t *testing.T) {
-	// PS3 允许哈希：应调用 Hasheous 并回填官方名称
-	var hashCalls int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hashCalls, 1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":1,"name":"Demon's Souls"}`))
-	}))
-	defer srv.Close()
-
-	dir := t.TempDir()
-	iso := filepath.Join(dir, "Demon's Souls (Europe) [BLES00932].iso")
-	if err := os.WriteFile(iso, []byte("dummy iso content"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := DefaultConfig()
-	cfg.HasheousURL = srv.URL
-	cfg.SwitchTitleDBURLs = nil
-	p := newTestPipeline(t, cfg, nil)
-
-	target := Target{Platform: "ps3", FilePath: iso, GameName: "Demon's Souls"}
-	r, err := p.Scrape(context.Background(), target, dir)
-	if err != nil {
-		t.Fatalf("Scrape 报错: %v", err)
-	}
-	if n := atomic.LoadInt32(&hashCalls); n != 1 {
-		t.Errorf("PS3 应发起 1 次哈希匹配，实际 %d 次", n)
-	}
-	if r.Title != "Demon's Souls" {
-		t.Errorf("Title = %q，应由 Hasheous 回填", r.Title)
-	}
-}
-
-func TestPipeline_SwitchUsesTitleDB(t *testing.T) {
-	body := `{"0100F2C0115B6000":{"name":"塞尔达传说 王国之泪","description":"海拉鲁冒险","publisher":"任天堂","releaseDate":20230512}}`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(body))
-	}))
-	defer srv.Close()
-
-	dir := t.TempDir()
-	nsp := filepath.Join(dir, "zelda.nsp")
-	if err := os.WriteFile(nsp, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := DefaultConfig()
-	cfg.SwitchTitleDBURLs = []string{srv.URL + "/US.en.json"}
-	cfg.Enabled = true
-	p := newTestPipeline(t, cfg, nil)
-
-	target := Target{
-		Platform: "switch", FilePath: nsp,
-		GameName: "The Legend of Zelda", TitleID: "0100F2C0115B6000",
-	}
-	r, err := p.Scrape(context.Background(), target, dir)
-	if err != nil {
-		t.Fatalf("Scrape 报错: %v", err)
-	}
-	if r.Title != "塞尔达传说 王国之泪" {
-		t.Errorf("Title = %q", r.Title)
-	}
-	if r.Sources[FieldTitle] != SourceTitleDB {
-		t.Errorf("Title 来源 = %q", r.Sources[FieldTitle])
-	}
-	if r.ReleaseDate != "2023-05-12" {
-		t.Errorf("ReleaseDate = %q", r.ReleaseDate)
-	}
-}
-
 func TestPipeline_DisabledStillReadsGamelist(t *testing.T) {
 	// 关闭在线刮削后，本地 gamelist 仍应可用
 	dir := t.TempDir()
@@ -667,9 +405,8 @@ func TestPipeline_DisabledStillReadsGamelist(t *testing.T) {
 func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("RAWG_API_KEY", "rawg-key")
 	t.Setenv("STEAMGRIDDB_API_KEY", "sgdb")
-	t.Setenv("HASHEOUS_API_ENABLED", "false")
 	t.Setenv("METADATA_CONCURRENCY", "8")
-	t.Setenv("SWITCH_TITLEDB_URLS", "https://a/CN.zh.json, https://b/US.en.json")
+	t.Setenv("STEAM_ENABLED", "false")
 
 	c := ConfigFromEnv()
 	if !c.HasRAWG() {
@@ -678,14 +415,11 @@ func TestConfigFromEnv(t *testing.T) {
 	if !c.HasSGDB() {
 		t.Error("HasSGDB 应为 true")
 	}
-	if c.HasheousEnabled {
-		t.Error("HASHEOUS_API_ENABLED=false 应关闭")
+	if c.SteamEnabled {
+		t.Error("STEAM_ENABLED=false 应关闭 Steam 源")
 	}
 	if c.Concurrency != 8 {
 		t.Errorf("Concurrency = %d", c.Concurrency)
-	}
-	if len(c.SwitchTitleDBURLs) != 2 || !strings.HasSuffix(c.SwitchTitleDBURLs[0], "CN.zh.json") {
-		t.Errorf("SwitchTitleDBURLs = %v", c.SwitchTitleDBURLs)
 	}
 }
 
@@ -745,39 +479,3 @@ func TestResultMerge_FirstMatchWins(t *testing.T) {
 	}
 }
 
-func TestTitleDB_CanBeDisabled(t *testing.T) {
-	// 关闭后不应发起任何下载请求（官方库约 90MB，必须可关闭）
-	var hits int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hits, 1)
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-
-	cfg := DefaultConfig()
-	cfg.SwitchTitleDBURLs = []string{srv.URL + "/US.en.json"}
-	cfg.TitleDBEnabled = false
-
-	db := NewTitleDB(cfg, t.TempDir())
-	got, err := db.Lookup(context.Background(), []string{"0100F2C0115B6000"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 0 {
-		t.Errorf("关闭后不应有结果，得到 %v", got)
-	}
-	if n := atomic.LoadInt32(&hits); n != 0 {
-		t.Errorf("关闭后不应发起请求，实际 %d 次", n)
-	}
-}
-
-func TestConfigFromEnv_TitleDBToggle(t *testing.T) {
-	t.Setenv("SWITCH_TITLEDB_ENABLED", "false")
-	if c := ConfigFromEnv(); c.TitleDBEnabled {
-		t.Error("SWITCH_TITLEDB_ENABLED=false 应关闭 TitleDB")
-	}
-	t.Setenv("SWITCH_TITLEDB_ENABLED", "true")
-	if c := ConfigFromEnv(); !c.TitleDBEnabled {
-		t.Error("SWITCH_TITLEDB_ENABLED=true 应开启 TitleDB")
-	}
-}
